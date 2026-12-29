@@ -72,6 +72,7 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         r.get(CaptureResult.LENS_APERTURE)?.let { exif.setAttribute(ExifInterface.TAG_F_NUMBER, it.toString()) }
         r.get(CaptureResult.LENS_FOCAL_LENGTH)?.let { exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH, it.toString()) }
         exif.saveAttributes()
+        ExifApp1Guard.verify(jpg)
     }
 
     data class Shot(

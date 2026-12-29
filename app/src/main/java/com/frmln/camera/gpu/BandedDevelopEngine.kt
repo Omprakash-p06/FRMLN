@@ -168,11 +168,22 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
             Bands(64, p).use { bands ->
                 repeat(4) { pattern ->
                     p[3] = pattern.toFloat()
-                    bands.input.asShortBuffer().put(ShortArray(64 * 68) { 180 })
+                    val mosaic =
+                        ShortArray(64 * 68) { i ->
+                            val site = (i % 2) + 2 * ((i / 64) % 2)
+                            if (i % 64 >= 32 && site == pattern) 350 else 180
+                        }
+                    bands.input.asShortBuffer().put(mosaic)
                     bands.execute(0, 64) { data ->
-                        repeat(4096) {
-                            repeat(3) { check(abs((data.get().toInt() and 255) - 118) <= 1) { "GPU gray mismatch" } }
+                        repeat(4096) { index ->
+                            val b = data.get().toInt() and 255
+                            val g = data.get().toInt() and 255
+                            val r = data.get().toInt() and 255
                             check(data.get().toInt() == -1)
+                            if (index % 64 < 30) {
+                                check(listOf(b, g, r).all { abs(it - 118) <= 1 }) { "GPU gray mismatch" }
+                            }
+                            if (index % 64 >= 34) check(r > b && r > g) { "GPU CFA mismatch" }
                         }
                     }
                 }
