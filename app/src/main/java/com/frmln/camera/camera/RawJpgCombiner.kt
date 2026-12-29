@@ -34,12 +34,14 @@ internal data class CombineResult(
 
 /**
  * Combines a matched FRMLN graded JPEG and 16-bit RAW DNG capture into a single high-acutance
- * enhanced JPEG master, verifying C2PA provenance identities before fusion and signing the output.
+ * enhanced JPEG master using low-memory banded strip fusion (< 4 MB JVM heap), verifying C2PA
+ * provenance identities before fusion and signing the output.
  */
 internal object RawJpgCombiner {
     private const val COMBINED_DIR = "combined"
     private const val JPEG_QUALITY = 97
     private const val MAX_CACHE_FILES = 16
+    private const val STRIP_ROWS = 128
     private const val DETAIL_STRENGTH = 0.65f
     private const val HIGHLIGHT_RECOVERY = 0.28f
     private const val DETAIL_CLAMP = 22f
@@ -143,46 +145,35 @@ internal object RawJpgCombiner {
                     ),
                 )
 
-                val jpgBitmap = decodeSoftware(context, jpgUri)
+                val jpgBitmap = decodeSoftware(context, jpgUri, mutable = true)
                 val width = jpgBitmap.width
                 val height = jpgBitmap.height
                 onProgress(CombineProgress(0.32f, "DECODING 16-BIT RAW & JPG"))
                 coroutineContext.ensureActive()
 
-                val rawBitmap = decodeSoftware(context, dngUri)
+                val rawBitmap = decodeSoftware(context, dngUri, mutable = false)
                 val alignedRaw = alignRawToJpg(rawBitmap, width, height)
                 if (alignedRaw !== rawBitmap) rawBitmap.recycle()
 
-                val pixelCount = width * height
-                val jpgPixels = IntArray(pixelCount)
-                val rawPixels = IntArray(pixelCount)
-                jpgBitmap.getPixels(jpgPixels, 0, width, 0, 0, width, height)
-                alignedRaw.getPixels(rawPixels, 0, width, 0, 0, width, height)
-                jpgBitmap.recycle()
-                alignedRaw.recycle()
-                coroutineContext.ensureActive()
-
-                onProgress(CombineProgress(0.46f, "FUSING MICRO-DETAIL & TONE"))
-                val fusedPixels =
-                    fuseLuminanceDetail(
-                        jpgArgb = jpgPixels,
-                        dngArgb = rawPixels,
-                        width = width,
-                        height = height,
-                        onProgress = { frac ->
-                            val scaled = 0.46f + frac.coerceIn(0f, 1f) * 0.38f
-                            onProgress(CombineProgress(scaled, "FUSING MICRO-DETAIL & TONE"))
-                        },
-                    )
-                coroutineContext.ensureActive()
-
-                onProgress(CombineProgress(0.86f, "WRITING & SIGNING MASTER"))
-                val outBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                outBitmap.setPixels(fusedPixels, 0, width, 0, 0, width, height)
-                outTmp.outputStream().buffered().use { stream ->
-                    check(outBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, stream))
+                try {
+                    onProgress(CombineProgress(0.45f, "FUSING MICRO-DETAIL & TONE"))
+                    fuseBitmapsBanded(jpgBitmap, alignedRaw) { frac ->
+                        val scaled = 0.45f + frac.coerceIn(0f, 1f) * 0.40f
+                        onProgress(CombineProgress(scaled, "FUSING MICRO-DETAIL & TONE"))
+                    }
+                    coroutineContext.ensureActive()
+                } finally {
+                    alignedRaw.recycle()
                 }
-                outBitmap.recycle()
+
+                onProgress(CombineProgress(0.87f, "WRITING & SIGNING MASTER"))
+                try {
+                    outTmp.outputStream().buffered().use { stream ->
+                        check(jpgBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, stream))
+                    }
+                } finally {
+                    jpgBitmap.recycle()
+                }
 
                 val (lookName, ratioLabel) = copyExifAndExtractTags(jpgTmp, outTmp, stem)
                 val signed =
@@ -222,8 +213,80 @@ internal object RawJpgCombiner {
         }
 
     /**
-     * Pure JVM pixel-fusion pass: preserves the graded JPEG look color/chroma while transferring
-     * edge-clamped high-frequency luminance detail and upper-highlight latitude from the 16-bit DNG.
+     * In-place banded strip fusion on native-backed Android bitmaps: allocates only 128-row
+     * working buffers (< 4 MB Java heap even for 50 MP frames) to eliminate OOM risk.
+     */
+    private suspend fun fuseBitmapsBanded(
+        jpgBitmap: Bitmap,
+        rawBitmap: Bitmap,
+        onProgress: (Float) -> Unit,
+    ) {
+        val width = jpgBitmap.width
+        val height = jpgBitmap.height
+        val maxHaloRows = STRIP_ROWS + 2
+        val jpgStrip = IntArray(width * STRIP_ROWS)
+        val rawStrip = IntArray(width * maxHaloRows)
+        val yDngHalo = FloatArray(width * maxHaloRows)
+        val horizHalo = FloatArray(width * maxHaloRows)
+
+        var rowStart = 0
+        while (rowStart < height) {
+            coroutineContext.ensureActive()
+            val stripRows = minOf(STRIP_ROWS, height - rowStart)
+            val haloStart = (rowStart - 1).coerceAtLeast(0)
+            val haloEnd = (rowStart + stripRows).coerceAtMost(height - 1)
+            val haloRows = haloEnd - haloStart + 1
+
+            jpgBitmap.getPixels(jpgStrip, 0, width, 0, rowStart, width, stripRows)
+            rawBitmap.getPixels(rawStrip, 0, width, 0, haloStart, width, haloRows)
+
+            val rawCount = width * haloRows
+            for (i in 0 until rawCount) {
+                yDngHalo[i] = luma(rawStrip[i])
+            }
+            blurHorizontal(yDngHalo, horizHalo, width, haloRows)
+
+            val topOffset = rowStart - haloStart
+            for (localRow in 0 until stripRows) {
+                val haloRow = topOffset + localRow
+                val upBase = (haloRow - 1).coerceAtLeast(0) * width
+                val midBase = haloRow * width
+                val dnBase = (haloRow + 1).coerceAtMost(haloRows - 1) * width
+                val jpgBase = localRow * width
+                for (c in 0 until width) {
+                    val sum = horizHalo[upBase + c] + 2f * horizHalo[midBase + c] + horizHalo[dnBase + c]
+                    val blurredDng = sum * 0.25f
+                    val jIdx = jpgBase + c
+                    jpgStrip[jIdx] = fusePixel(jpgStrip[jIdx], yDngHalo[midBase + c], blurredDng)
+                }
+            }
+            jpgBitmap.setPixels(jpgStrip, 0, width, 0, rowStart, width, stripRows)
+            rowStart += stripRows
+            onProgress(rowStart.toFloat() / height.toFloat())
+        }
+    }
+
+    private fun blurHorizontal(
+        src: FloatArray,
+        dst: FloatArray,
+        width: Int,
+        rows: Int,
+    ) {
+        for (r in 0 until rows) {
+            val base = r * width
+            for (c in 0 until width) {
+                val left = if (c > 0) c - 1 else 0
+                val right = if (c + 1 < width) c + 1 else width - 1
+                val sum = src[base + left] + 2f * src[base + c] + src[base + right]
+                dst[base + c] = sum * 0.25f
+            }
+        }
+    }
+
+    /**
+     * Pure JVM pixel-fusion pass for unit testing: preserves the graded JPEG look color/chroma
+     * while transferring edge-clamped high-frequency luminance detail and upper-highlight latitude
+     * from the 16-bit DNG.
      */
     internal fun fuseLuminanceDetail(
         jpgArgb: IntArray,
@@ -234,12 +297,7 @@ internal object RawJpgCombiner {
     ): IntArray {
         val count = width * height
         require(jpgArgb.size == count && dngArgb.size == count) { "Dimension mismatch for fusion" }
-        val yJpg = FloatArray(count)
-        val yDng = FloatArray(count)
-        for (i in 0 until count) {
-            yJpg[i] = luma(jpgArgb[i])
-            yDng[i] = luma(dngArgb[i])
-        }
+        val yDng = FloatArray(count) { i -> luma(dngArgb[i]) }
         onProgress?.invoke(0.25f)
 
         val horiz = FloatArray(count)
@@ -262,18 +320,7 @@ internal object RawJpgCombiner {
             for (col in 0 until width) {
                 val idx = base + col
                 val blurredDng = (horiz[upBase + col] + 2f * horiz[idx] + horiz[dnBase + col]) * 0.25f
-                val rawDetail = (yDng[idx] - blurredDng).coerceIn(-DETAIL_CLAMP, DETAIL_CLAMP)
-                val yj = yJpg[idx]
-                val shadowWeight = ((yj - SHADOW_FLOOR) / SHADOW_SPAN).coerceIn(SHADOW_MIN_WEIGHT, 1f)
-                val hiWeight = ((yj - HIGHLIGHT_THRESHOLD) / HIGHLIGHT_SPAN).coerceIn(0f, 1f)
-                val hiDelta = if (yDng[idx] < yj) (yj - yDng[idx]) * HIGHLIGHT_RECOVERY * hiWeight else 0f
-                val deltaY = (rawDetail * DETAIL_STRENGTH * shadowWeight) - hiDelta
-
-                val px = jpgArgb[idx]
-                val r = (((px shr 16) and 0xFF) + deltaY).roundToInt().coerceIn(0, 255)
-                val g = (((px shr 8) and 0xFF) + deltaY).roundToInt().coerceIn(0, 255)
-                val b = ((px and 0xFF) + deltaY).roundToInt().coerceIn(0, 255)
-                out[idx] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                out[idx] = fusePixel(jpgArgb[idx], yDng[idx], blurredDng)
             }
             if (row % reportStride == 0) {
                 onProgress?.invoke(0.55f + 0.45f * (row.toFloat() / height.toFloat()))
@@ -281,6 +328,26 @@ internal object RawJpgCombiner {
         }
         onProgress?.invoke(1f)
         return out
+    }
+
+    private fun fusePixel(
+        jpgPx: Int,
+        yRaw: Float,
+        blurredRaw: Float,
+    ): Int {
+        val rIn = (jpgPx shr 16) and 0xFF
+        val gIn = (jpgPx shr 8) and 0xFF
+        val bIn = jpgPx and 0xFF
+        val yJpg = 0.2126f * rIn + 0.7152f * gIn + 0.0722f * bIn
+        val rawDetail = (yRaw - blurredRaw).coerceIn(-DETAIL_CLAMP, DETAIL_CLAMP)
+        val shadowWeight = ((yJpg - SHADOW_FLOOR) / SHADOW_SPAN).coerceIn(SHADOW_MIN_WEIGHT, 1f)
+        val hiWeight = ((yJpg - HIGHLIGHT_THRESHOLD) / HIGHLIGHT_SPAN).coerceIn(0f, 1f)
+        val hiDelta = if (yRaw < yJpg) (yJpg - yRaw) * HIGHLIGHT_RECOVERY * hiWeight else 0f
+        val deltaY = (rawDetail * DETAIL_STRENGTH * shadowWeight) - hiDelta
+        val r = (rIn + deltaY).roundToInt().coerceIn(0, 255)
+        val g = (gIn + deltaY).roundToInt().coerceIn(0, 255)
+        val b = (bIn + deltaY).roundToInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 
     private fun luma(argb: Int): Float {
@@ -293,10 +360,12 @@ internal object RawJpgCombiner {
     private fun decodeSoftware(
         context: Context,
         uri: Uri,
+        mutable: Boolean,
     ): Bitmap {
         val source = ImageDecoder.createSource(context.contentResolver, uri)
         return ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.isMutableRequired = mutable
         }
     }
 

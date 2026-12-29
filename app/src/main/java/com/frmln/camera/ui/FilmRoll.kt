@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -424,7 +425,7 @@ private fun RollDetailView(
         HorizontalPager(
             state = pager,
             beyondViewportPageCount = 1,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
         ) { index ->
             RollDetailPage(
                 pageFrame = photos[index],
@@ -622,7 +623,7 @@ private fun DetailTopBar(
 ) {
     val sigColor =
         when {
-            sigStatus.contains("SIGNED") || sigStatus.contains("VERIFIED") -> FrmlnColors.AccentSignal
+            sigStatus == "VERIFIED MERGE" || sigStatus.contains("SIGNED") -> FrmlnColors.AccentSignal
             sigStatus == "CHECKING" -> FrmlnColors.TextSecondary
             else -> FrmlnColors.AccentAmber
         }
