@@ -74,7 +74,13 @@ object CubeLutParser {
             val key = tokens.first()
             if (key.first().isLetter())require(count == 0 && seen.add(key)) { "Duplicate or late directive" }
             when (key) {
-                "TITLE" -> title = line.substringAfter("TITLE").trim().trim('"')
+                "TITLE" -> {
+                    val quoted = line.substringAfter("TITLE").trim()
+                    require(
+                        quoted.length >= 2 && quoted.first() == '"' && quoted.last() == '"',
+                    ) { "Expected quoted title" }
+                    title = quoted.drop(1).dropLast(1).ifBlank { name }
+                }
                 "DOMAIN_MIN" -> low = triple(tokens.drop(1))
                 "DOMAIN_MAX" -> high = triple(tokens.drop(1))
                 "LUT_3D_SIZE" -> {
