@@ -430,7 +430,7 @@ internal class CameraSessionController(
                 if (queued == null && shot == null) {
                     onProgress(1f, 1f)
                 }
-                notify(message, message.startsWith("DNG"), queued != null)
+                notify(message, message != "Save failed", queued != null)
             }
         }
     }

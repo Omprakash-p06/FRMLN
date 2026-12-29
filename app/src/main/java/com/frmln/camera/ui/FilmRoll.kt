@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -94,7 +95,7 @@ internal fun FilmRoll(
     var selected by remember { mutableStateOf<Frame?>(null) }
     val close = { if (selected != null)selected = null else vm.panel() }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(Color(0xff0d0e11))) {
+        Column(Modifier.fillMaxSize().navigationBarsPadding().background(Color(0xff0d0e11))) {
             Choice("<   FILM ROLL    /    " + photos.size) { close() }
             if (error.isNotBlank())Text(error, color = Color.Red)
             if (selected == null) {
@@ -108,9 +109,6 @@ internal fun FilmRoll(
                 }
             } else if (photos.isNotEmpty()) {
                 val pager = rememberPagerState(photos.indexOf(selected).coerceAtLeast(0)) { photos.size }
-                HorizontalPager(pager, Modifier.weight(1f)) { index ->
-                    Photo(photos[index].files.first(), 2048, Modifier.fillMaxSize())
-                }
                 val frame = photos[pager.currentPage.coerceAtMost(photos.lastIndex)]
                 val scope = rememberCoroutineScope()
                 Detail(frame) { target ->
@@ -126,6 +124,9 @@ internal fun FilmRoll(
                         selected = null
                         revision++
                     }
+                }
+                HorizontalPager(pager, Modifier.weight(1f)) { index ->
+                    Photo(photos[index].files.first(), 2048, Modifier.fillMaxSize())
                 }
             }
         }
@@ -153,7 +154,7 @@ private fun Detail(
                 }.getOrNull().orEmpty()
             }
     }
-    Text(frame.stem + " / Unsigned\n" + info, color = Color.White)
+    Text(frame.stem + " / Unsigned\n" + info, color = Color.White, maxLines = 3)
     Row {
         frame.files.forEachIndexed { i, uri ->
             TextButton(onClick = {
