@@ -65,12 +65,12 @@ Living record of every automated simulation, real-DNG lab validation, static ana
 
 ## 3. Open Hardware & Engineering Items to Track into Phase 1+
 
-Track these open validation items as Phase 1–3 PRs land (record verification results here when closed):
+Countermeasures for all six platform edge cases below are now specified in `docs/SRS.md` (§4.3, §7, §9.4, §9.7) and wired into `docs/IMPLEMENTATION_PLAN.md` (Phase 1A/1B/1C/3B); verify each on physical hardware as its phase lands:
 
-- [ ] **Android hardware orientation (`OrientationEventListener`):** Portrait-locked UI needs gravity-based physical orientation with hysteresis so landscape captures write accurate EXIF/DNG `Orientation` tags.
-- [ ] **Multi-lens & OEM camera enumeration:** Expand `CameraCapabilityProbe` from single best rear RAW camera to full multi-lens selection (ultrawide/main/telephoto) and test OEM physical-camera filtering and non-standard camera IDs on hardware.
-- [ ] **WebGPU Dawn event pumping (`instance.processEvents()`):** Verify `popErrorScope` (validation + OOM + internal scopes) and `buffer.mapAsync` polling on physical Vulkan/Dawn hardware without deadlocking the single WebGPU thread.
-- [ ] **Post-RAW sensitivity boost + `BaselineExposure` parity:** Verify `CONTROL_POST_RAW_SENSITIVITY_BOOST` scaling and DNG `BaselineExposure` tag alignment on real captures across multiple OEMs so `NEUT` brightness matches the sensor meter without manual EV bias.
-- [ ] **RAW buffer vs active-array dimension mismatch & spool integrity:** Verify graceful handling when `RAW_SENSOR` dimensions differ from `SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE`, plus byte-length/hash verification before C2PA signing.
-- [ ] **Camera session eviction retry backoff:** Implement exponential backoff (`1s / 2s / 4s / 8s`) when transient camera errors (`ERROR_CAMERA_IN_USE` / `ERROR_MAX_CAMERAS_IN_USE`) occur.
-- [ ] **Testing infrastructure rollout (Phase 1+):** Wire Kotest, Turbine, PITest, Konsist, Paparazzi/Roborazzi, and headless WGSL/`tint` CI jobs as each subsystem lands.
+- [ ] **Android hardware orientation (`OrientationTracker` / `OrientationEventListener`):** Specified in SRS §4.3 & §7; verify hysteresis-snapped landscape/portrait EXIF & DNG `Orientation` tags on device.
+- [ ] **Multi-lens & OEM camera enumeration:** Specified in SRS §7 & Plan 1A; verify multi-lens selection, physical sub-camera filtering (Nothing), and guarded vendor ID probing (`52, 54, 56, 58` on Samsung) on hardware.
+- [ ] **WebGPU Dawn event pumping (`GPUInstance.processEvents()`):** Specified in SRS §7 & Plan 1C; verify symmetrical 3-scope `pushErrorScope`/`popErrorScope` (`Validation`/`OutOfMemory`/`Internal`) and `buffer.mapAsync` polling (`200 µs` park loop + timeout) on physical Vulkan/Dawn hardware without deadlocking the single WebGPU thread.
+- [ ] **Post-RAW sensitivity boost, `BaselineExposure` & neutral sanity check:** Specified in SRS §7, §9.4, §9.7 & Plan 1B; verify `log2(boost / 100)` + `BaselineExposure` reconciliation and `min(n) > 0.8 * max(n)` HAL guard across OEMs.
+- [ ] **RAW buffer dimension mismatch, `Location.time == 0` guard & spool integrity before C2PA signing:** Specified in SRS §4.3, §7 & Plan 1A; verify exact spool byte-count/SHA-256 gating so truncated RAW frames stay unsigned and `location.time` is normalized.
+- [ ] **Camera session eviction retry backoff:** Specified in SRS §7 & Plan 1A; verify `1s -> 2s -> 4s -> 8s` bounded backoff on `CAMERA_IN_USE` / `MAX_CAMERAS_IN_USE`.
+- [ ] **Testing infrastructure rollout (Phase 1+):** Wire Kotest, Turbine, PITest, Konsist, Paparazzi/Roborazzi, and headless WGSL/`tint` CI jobs per `docs/TESTING_AND_PR_STANDARDS.md` as each subsystem lands.
