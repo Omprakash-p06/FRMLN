@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="720" viewBox="0 0 800 360" role="img" aria-labelledby="title">
+  <title id="title">FRMLN</title>
+  <rect width="800" height="360" fill="#0D0E11"/>
+  <g transform="translate(265 -3) scale(2.5)">
+    <path fill="#F2F2F0" d="M36 52V36H52V40H40V52Z"/>
+    <path fill="#F2F2F0" d="M72 56V72H56V68H68V56Z"/>
+    <path fill="#FF5A1F" d="M59 54A5 5 0 1 1 49 54A5 5 0 1 1 59 54Z"/>
+  </g>
+  <g fill="#F2F2F0" transform="translate(262 214)">
+    <!-- F --><path d="M0 0H44V10H10V20H35V30H10V48H0Z"/>
+    <!-- R --><path fill-rule="evenodd" d="M0 0H34L44 10V22L36 30L45 48H34L26 32H10V48H0ZM10 10V22H30L34 18V14L30 10Z" transform="translate(58)"/>
+    <!-- M --><path d="M0 0H9L22 19L35 0H44V48H34V17L25 32H19L10 17V48H0Z" transform="translate(116)"/>
+    <!-- L --><path d="M0 0H10V38H44V48H0Z" transform="translate(174)"/>
+    <!-- N --><path d="M0 0H9L34 31V0H44V48H35L10 17V48H0Z" transform="translate(232)"/>
+  </g>
+</svg>
