@@ -29,7 +29,7 @@ Modern smartphone cameras run every frame through heavy vendor ISP pipelines—a
 | **Camera Capture** | Android `Camera2` (`ImageFormat.RAW_SENSOR`, `DngCreator`, `STATISTICS_LENS_SHADING_MAP`) |
 | **GPU Compute** | AndroidX Jetpack WebGPU (`androidx.webgpu:1.0.0-alpha06` / Dawn Vulkan) + WGSL |
 | **Provenance** | `c2pa-android` (`c2pa-rs` ES256, StrongBox / Android Keystore) |
-| **Quality Gates** | `ktlint`, `detekt` (`maxIssues: 0`), Android Lint, JUnit, Instrumented Tests |
+| **Quality Gates** | `ktlint`, `detekt` (`maxIssues: 0`), Android Lint, JUnit, Kotest, Turbine, PITest, Konsist, Paparazzi/Roborazzi, Headless WGSL (`tint`), Instrumented Tests |
 
 ---
 
@@ -67,8 +67,15 @@ frmln/
 
 ### Debug Build & Quality Checks
 ```bash
-./gradlew ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug
+./gradlew ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug --no-daemon
 ```
+
+### Pull Request, Testing & Cyclic Commit Standards
+All changes to `main` **must go through a Pull Request** with green CI gates, automated test results, and screenshots of clean working behavior and UI rendering (`.github/PULL_REQUEST_TEMPLATE.md`). Direct pushes to `main` are blocked.
+- Enable local enforcement hooks once after cloning: `git config core.hooksPath scripts/git-hooks`
+- Follow the cyclic workflow on every feature branch: `change -> test -> commit -> next change -> repeat`
+- Keep commits atomic under Conventional Commits (`<= 72` chars, lowercase, no trailing period) and keep PRs focused (`< 200–400` lines).
+- See [CONTRIBUTING.md](CONTRIBUTING.md), [docs/TESTING_AND_PR_STANDARDS.md](docs/TESTING_AND_PR_STANDARDS.md), and [docs/VERIFICATION_LOG.md](docs/VERIFICATION_LOG.md).
 
 ### Release App Signing (APK / AAB)
 1. Generate a private PKCS12 release keystore **outside** the repository:
@@ -94,3 +101,6 @@ FRMLN signs exported JPEGs and DNGs with `c2pa-android` using ES256 keys backed 
 - **[Software Requirements Specification](docs/SRS.md)** — Vision, functional/non-functional requirements, RAW normalization math, and signing requirements.
 - **[Implementation Plan](docs/IMPLEMENTATION_PLAN.md)** — Milestone-by-milestone engineering plan, verification gates, and signing architecture.
 - **[UI & Brand Specification](docs/UI_SPEC.md)** — Machined modular deck, typography, compact frameline logo, 6-step aspect-ratio ladder, and mechanical sound design.
+- **[Testing & PR Standards](docs/TESTING_AND_PR_STANDARDS.md)** — 4-pillar automated testing architecture, Conventional Commits, cyclic workflow, and PR evidence/screenshot requirements.
+- **[Verification Log](docs/VERIFICATION_LOG.md)** — Running ledger of executed tests, simulation results, real-DNG findings, and hardware verification status.
+- **[Contributing Guide](CONTRIBUTING.md)** — Local Git hook setup, PR checklist, and review etiquette.
