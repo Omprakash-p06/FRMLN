@@ -175,8 +175,9 @@ private fun ViewfinderStage(
                 modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp),
             )
         } else if (state.gpuState is GpuState.Unavailable) {
+            val detail = state.gpuState.reason.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
             DiagnosticBanner(
-                message = stringResource(R.string.gpu_unavailable_chip),
+                message = stringResource(R.string.gpu_unavailable_chip) + detail,
                 color = FrmlnColors.AccentAmber,
                 modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp),
             )

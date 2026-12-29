@@ -53,7 +53,7 @@ class GpuSelfTestTest {
             var tick = 0L
             val fakeClock = {
                 val current = tick
-                tick += 300_000_000L
+                tick += 2_000_000_000L
                 current
             }
             WebGpuDispatcher().use { gpu ->

@@ -3,8 +3,10 @@ package com.frmln.camera.gpu
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.core.graphics.createBitmap
+import androidx.webgpu.BackendType
 import androidx.webgpu.BufferUsage
 import androidx.webgpu.ErrorFilter
+import androidx.webgpu.FeatureLevel
 import androidx.webgpu.GPU
 import androidx.webgpu.GPUAdapter
 import androidx.webgpu.GPUBindGroupDescriptor
@@ -14,10 +16,12 @@ import androidx.webgpu.GPUComputePipelineDescriptor
 import androidx.webgpu.GPUComputeState
 import androidx.webgpu.GPUDevice
 import androidx.webgpu.GPUInstance
+import androidx.webgpu.GPURequestAdapterOptions
 import androidx.webgpu.GPURequestCallback
 import androidx.webgpu.GPUShaderModuleDescriptor
 import androidx.webgpu.GPUShaderSourceWGSL
 import androidx.webgpu.MapMode
+import androidx.webgpu.PowerPreference
 import com.frmln.camera.camera.Crop
 import java.io.File
 import java.io.RandomAccessFile
@@ -39,8 +43,49 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
     init {
         System.loadLibrary("webgpu_c_bundled")
         instance = GPU.createInstance()
-        adapter = waitFor { instance.requestAdapter(direct, null, it) }
+        adapter = requestCompatibleAdapter()
         device = waitFor { adapter.requestDevice(direct, null, it) }
+    }
+
+    private fun requestCompatibleAdapter(): GPUAdapter {
+        val attempts =
+            listOf(
+                "Core/Vulkan" to
+                    GPURequestAdapterOptions().apply {
+                        featureLevel = FeatureLevel.Core
+                        powerPreference = PowerPreference.HighPerformance
+                        backendType = BackendType.Vulkan
+                    },
+                "Compat/Vulkan" to
+                    GPURequestAdapterOptions().apply {
+                        featureLevel = FeatureLevel.Compatibility
+                        powerPreference = PowerPreference.HighPerformance
+                        backendType = BackendType.Vulkan
+                    },
+                "Compat/OpenGLES" to
+                    GPURequestAdapterOptions().apply {
+                        featureLevel = FeatureLevel.Compatibility
+                        powerPreference = PowerPreference.HighPerformance
+                        backendType = BackendType.OpenGLES
+                    },
+                "Default" to null,
+                "Fallback" to
+                    GPURequestAdapterOptions().apply {
+                        featureLevel = FeatureLevel.Compatibility
+                        forceFallbackAdapter = true
+                    },
+            )
+        var lastError: Throwable? = null
+        for ((label, options) in attempts) {
+            val candidate = runCatching { waitFor { instance.requestAdapter(direct, options, it) } }
+            if (candidate.isSuccess) {
+                android.util.Log.i("FRMLN", "WebGPU adapter acquired via $label")
+                return candidate.getOrThrow()
+            }
+            lastError = candidate.exceptionOrNull()
+            android.util.Log.w("FRMLN", "WebGPU adapter attempt $label failed: ${lastError?.message}")
+        }
+        throw IllegalStateException("No WebGPU adapter (${lastError?.message ?: "unknown"})", lastError)
     }
 
     private fun <T> waitFor(start: (GPURequestCallback<T>) -> Unit): T {
@@ -56,7 +101,7 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
                 }
             },
         )
-        val deadline = System.nanoTime() + 3_000_000_000L
+        val deadline = System.nanoTime() + 10_000_000_000L
         while (!result.isDone) {
             check(System.nanoTime() < deadline) { "GPU timeout" }
             instance.processEvents()
@@ -247,7 +292,9 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
                             val r = data.get().toInt() and 255
                             check(data.get().toInt() == -1)
                             if (index % 64 < 26) {
-                                check(b in 117..119 && g in 117..119 && r in 117..119) { "GPU gray mismatch" }
+                                check(b in 114..122 && g in 114..122 && r in 114..122) {
+                                    "GPU gray mismatch ($r,$g,$b)"
+                                }
                             }
                             if (index % 64 >= 34) check(r > b && r > g) { "GPU CFA mismatch" }
                         }

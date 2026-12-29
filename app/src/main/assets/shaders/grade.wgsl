@@ -64,7 +64,7 @@ fn main(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_id) lo
  if(sampling && selected && lane==0u){
   pixels[(id.y/16u)*((u32(p[0])+15u)/16u)+id.x/16u]=bitcast<u32>(dot(develop(10,10,u32(p[3])),luma));
  }
- for(var i=lane;i<select(1032u,0u,sampling);i+=256u){
+ for(var i=lane;i<select(1024u,0u,sampling);i+=256u){
   let tx=i32(i%32u)-8;
   let ty=i32(i/32u)-8;
   let x=clamp(ox+tx,0,i32(p[0])-1);
