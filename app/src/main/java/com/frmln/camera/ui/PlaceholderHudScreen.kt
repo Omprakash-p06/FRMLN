@@ -1,21 +1,25 @@
+@file:Suppress("MagicNumber")
+
 package com.frmln.camera.ui
 
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -38,12 +42,8 @@ import com.frmln.camera.ui.theme.FrmlnColors
 import com.frmln.camera.ui.theme.FrmlnDimens
 import com.frmln.camera.ui.theme.FrmlnTextStyles
 
-private const val VIEWPORT_ASPECT_RATIO = 3f / 4f
-private const val BRACKET_LENGTH_DP = 18f
-private const val BRACKET_STROKE_DP = 2f
-private const val LOGO_SIZE_DP = 44f
-private const val STATUS_BANNER_ALPHA = 0.16f
-private const val VIEWFINDER_PADDING_DP = 12
+private const val LOGO_SIZE_DP = 48f
+private const val STATUS_BANNER_ALPHA = 0.22f
 private const val MARK_SPACING_DP = 10
 private const val LOGO_BRACKET_START = 0.18f
 private const val LOGO_BRACKET_END = 0.44f
@@ -75,150 +75,76 @@ fun PlaceholderHudScreen(
         modifier =
             Modifier
                 .fillMaxSize()
-                .background(FrmlnColors.Chassis)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = FrmlnDimens.ScreenHorizontalPadding),
+                .background(FrmlnColors.DeepBlack)
+                .navigationBarsPadding(),
     ) {
-        TelemetryBar(state = state, bins = actions.vm.bins)
-
-        Box(
+        BoxWithConstraints(
             modifier =
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(vertical = FrmlnDimens.Gutter),
-            contentAlignment = Alignment.Center,
+                    .background(FrmlnColors.DeepBlack),
         ) {
-            ViewfinderScaffold(
-                vm = actions.vm,
+            val bounds =
+                CurtainBounds(
+                    widthPx = constraints.maxWidth.toFloat(),
+                    maxHeightPx = constraints.maxHeight.toFloat(),
+                )
+            ViewfinderStage(
                 state = state,
-                onRequestPermission = actions.onRequestPermission,
-                onOpenSettings = actions.onOpenSettings,
-                onDismissPermission = actions.onDismissPermission,
+                actions = actions,
+                bounds = bounds,
             )
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = state.settingsOpen,
+                enter = fadeIn() + slideInVertically { -it / 4 },
+                exit = fadeOut() + slideOutVertically { -it / 4 },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                SettingsCurtainSheet(
+                    state = state,
+                    vm = actions.vm,
+                    onDismiss = { actions.vm.setSettingsOpen(false) },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
 
-        ControlDeck(state = state, actions = actions)
-    }
-}
-
-@Composable
-private fun TelemetryBar(
-    state: CameraUiState,
-    bins: IntArray,
-) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .height(FrmlnDimens.TelemetryBarHeight)
-                .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            text = state.capabilities?.focalLengthLabel ?: "24mm",
-            style = FrmlnTextStyles.Telemetry.copy(color = FrmlnColors.TextPrimary),
-        )
-        Histogram(bins)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = state.ratio.label,
-                style = FrmlnTextStyles.Telemetry.copy(color = FrmlnColors.TextPrimary),
-            )
-            C2paBadgeChip(status = state.c2paStatus)
-        }
-    }
-}
-
-@Composable
-private fun Histogram(bins: IntArray) {
-    Canvas(
-        modifier =
-            Modifier
-                .width(68.dp)
-                .height(16.dp),
-    ) {
-        val barWidth = size.width / (bins.size.toFloat())
-        val peak = bins.max().coerceAtLeast(1)
-        bins.forEachIndexed { index, count ->
-            val fraction = count.toFloat() / peak
-            val barHeight = size.height * fraction
-            drawRect(
-                color = FrmlnColors.TextMuted,
-                topLeft = Offset(x = index * barWidth, y = size.height - barHeight),
-                size = Size(width = barWidth, height = barHeight),
-            )
-        }
-    }
-}
-
-@Composable
-private fun C2paBadgeChip(status: C2paBadgeStatus) {
-    val dotColor =
-        when (status) {
-            C2paBadgeStatus.VERIFIED -> FrmlnColors.AccentSignal
-            C2paBadgeStatus.STRONGBOX_LOCAL,
-            C2paBadgeStatus.KEYSTORE_LOCAL,
-            -> FrmlnColors.AccentAmber
-            C2paBadgeStatus.UNSIGNED -> FrmlnColors.TextMuted
-        }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(text = "C2PA", style = FrmlnTextStyles.Telemetry)
-        Box(
-            modifier =
-                Modifier
-                    .size(FrmlnDimens.StatusDotSize)
-                    .clip(CircleShape)
-                    .background(dotColor),
+        ControlDeck(
+            state = state,
+            actions = actions,
+            dimmed = state.settingsOpen,
         )
     }
 }
 
 @Composable
-private fun ViewfinderScaffold(
-    vm: CameraViewModel,
+private fun ViewfinderStage(
     state: CameraUiState,
-    onRequestPermission: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onDismissPermission: () -> Unit,
+    actions: HudActions,
+    bounds: CurtainBounds,
 ) {
-    Box(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(VIEWPORT_ASPECT_RATIO)
-                .clip(RoundedCornerShape(FrmlnDimens.ModuleCornerRadius))
-                .background(Color.Black)
-                .border(
-                    width = FrmlnDimens.BevelStroke,
-                    color = FrmlnColors.ModuleBevel,
-                    shape = RoundedCornerShape(FrmlnDimens.ModuleCornerRadius),
-                ),
-        contentAlignment = Alignment.Center,
-    ) {
-        FramelineBrackets(modifier = Modifier.fillMaxSize().padding(VIEWFINDER_PADDING_DP.dp))
-
+    Box(modifier = Modifier.fillMaxSize()) {
         when (val permission = state.permissionState) {
             is PermissionState.Denied ->
                 PermissionGateContent(
                     permanentlyDenied = permission.permanentlyDenied,
-                    onRequestPermission = onRequestPermission,
-                    onOpenSettings = onOpenSettings,
-                    onDismissPermission = onDismissPermission,
+                    onRequestPermission = actions.onRequestPermission,
+                    onOpenSettings = actions.onOpenSettings,
+                    onDismissPermission = actions.onDismissPermission,
+                    modifier = Modifier.align(Alignment.Center),
                 )
             else ->
-                if (vm.resumed && state.capabilities?.largestRawSize != null) {
-                    LiveFinder(state, vm)
+                if (actions.vm.resumed && state.capabilities?.largestRawSize != null) {
+                    LiveFinder(
+                        state = state,
+                        vm = actions.vm,
+                        bounds = bounds,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
                 } else {
-                    ViewfinderCenterMark(state = state)
+                    ViewfinderCenterMark(state = state, modifier = Modifier.align(Alignment.Center))
                 }
         }
 
@@ -227,20 +153,23 @@ private fun ViewfinderScaffold(
             DiagnosticBanner(
                 message = bannerMessage.ifBlank { stringResource(R.string.raw_unsupported_banner) },
                 color = FrmlnColors.ErrorRed,
-                modifier = Modifier.align(Alignment.TopCenter).padding(10.dp),
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp),
             )
         } else if (state.gpuState is GpuState.Unavailable) {
             DiagnosticBanner(
                 message = stringResource(R.string.gpu_unavailable_chip),
                 color = FrmlnColors.AccentAmber,
-                modifier = Modifier.align(Alignment.TopCenter).padding(10.dp),
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp),
             )
         }
     }
 }
 
 @Composable
-private fun ViewfinderCenterMark(state: CameraUiState) {
+private fun ViewfinderCenterMark(
+    state: CameraUiState,
+    modifier: Modifier = Modifier,
+) {
     val gpuLabel =
         when (val gpu = state.gpuState) {
             GpuState.Unknown, GpuState.Testing -> "GPU INIT"
@@ -248,6 +177,7 @@ private fun ViewfinderCenterMark(state: CameraUiState) {
             is GpuState.Unavailable -> "GPU UNAVAILABLE · RAW ONLY"
         }
     Column(
+        modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(MARK_SPACING_DP.dp),
     ) {
@@ -260,12 +190,6 @@ private fun ViewfinderCenterMark(state: CameraUiState) {
                     color = if (state.willSkipGpuGrade) FrmlnColors.AccentAmber else FrmlnColors.TextSecondary,
                 ),
         )
-        state.capabilities?.largestRawSize?.let { (w, h) ->
-            Text(
-                text = "RAW_SENSOR ${w}x$h · AP ${state.capabilities.primaryAperture ?: "--"}",
-                style = FrmlnTextStyles.Telemetry,
-            )
-        }
     }
 }
 
@@ -275,9 +199,10 @@ private fun PermissionGateContent(
     onRequestPermission: () -> Unit,
     onOpenSettings: () -> Unit,
     onDismissPermission: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = Modifier.padding(24.dp),
+        modifier = modifier.padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -318,9 +243,9 @@ private fun DiagnosticBanner(
     Row(
         modifier =
             modifier
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(4.dp))
                 .background(color.copy(alpha = STATUS_BANNER_ALPHA))
-                .border(FrmlnDimens.BevelStroke, color, RoundedCornerShape(6.dp))
+                .border(FrmlnDimens.BevelStroke, color, RoundedCornerShape(4.dp))
                 .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -332,24 +257,6 @@ private fun DiagnosticBanner(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-    }
-}
-
-@Composable
-private fun FramelineBrackets(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val len = BRACKET_LENGTH_DP.dp.toPx()
-        val stroke = BRACKET_STROKE_DP.dp.toPx()
-        val color = FrmlnColors.TextPrimary
-
-        drawLine(color, Offset(0f, 0f), Offset(len, 0f), stroke)
-        drawLine(color, Offset(0f, 0f), Offset(0f, len), stroke)
-        drawLine(color, Offset(size.width - len, 0f), Offset(size.width, 0f), stroke)
-        drawLine(color, Offset(size.width, 0f), Offset(size.width, len), stroke)
-        drawLine(color, Offset(0f, size.height), Offset(len, size.height), stroke)
-        drawLine(color, Offset(0f, size.height - len), Offset(0f, size.height), stroke)
-        drawLine(color, Offset(size.width - len, size.height), Offset(size.width, size.height), stroke)
-        drawLine(color, Offset(size.width, size.height - len), Offset(size.width, size.height), stroke)
     }
 }
 
