@@ -71,7 +71,11 @@ internal fun parameters(
     p[16] = max(1, area.width() - 1).toFloat()
     p[17] = max(1, area.height() - 1).toFloat()
     val first = requireNotNull(c.profile(true))
-    val matrix = solve(n, first, c.profile(false) ?: first)
+    val matrix =
+        runCatching { solve(n, first, c.profile(false) ?: first) }.getOrElse {
+            android.util.Log.w("FRMLN", "Using single illuminant", it)
+            solve(n, first, first)
+        }
     repeat(9) { p[18 + it] = matrix[it / 3][it % 3].toFloat() }
     p[27] = look.toFloat()
     p[28] = (r.get(R.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100) / 100f

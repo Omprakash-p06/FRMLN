@@ -3,7 +3,6 @@
 package com.frmln.camera.color
 
 import kotlin.math.abs
-import kotlin.math.hypot
 
 internal typealias Vector = DoubleArray
 internal typealias Matrix = Array<Vector>
@@ -60,27 +59,34 @@ private fun Matrix.inverse(): Matrix {
     return Array(3) { a[it].copyOfRange(3, 6) }
 }
 
-private fun distance(
+private fun slope(
     t: Double,
     u: Double,
     v: Double,
 ): Double {
     val a = (.860117757 + 1.54118254e-4 * t + 1.28641212e-7 * t * t) / (1 + 8.42420235e-4 * t + 7.08145163e-7 * t * t)
     val b = (.317398726 + 4.22806245e-5 * t + 4.20481691e-8 * t * t) / (1 - 2.89741816e-5 * t + 1.61456053e-7 * t * t)
-    return hypot(a - u, b - v)
+    // Differentiate squared uv distance. Off-locus whites lose precision
+    // when subtracting nearly equal nonzero distances near the minimum.
+    val du =
+        (1.54118254e-4 + 2 * 1.28641212e-7 * t - a * (8.42420235e-4 + 2 * 7.08145163e-7 * t)) /
+            (1 + 8.42420235e-4 * t + 7.08145163e-7 * t * t)
+    val dv =
+        (4.22806245e-5 + 2 * 4.20481691e-8 * t - b * (-2.89741816e-5 + 2 * 1.61456053e-7 * t)) /
+            (1 - 2.89741816e-5 * t + 1.61456053e-7 * t * t)
+    return (a - u) * du + (b - v) * dv
 }
 
 private fun project(s: Vector): Double {
     val sum = s[0] + 15 * s[1] + 3 * s[2]
     require(sum > 0 && s[1] > 0)
 
-    fun error(t: Double) = distance(t, 4 * s[0] / sum, 6 * s[1] / sum)
+    fun error(t: Double) = slope(t, 4 * s[0] / sum, 6 * s[1] / sum)
     var lo = 2000.0
     var hi = 10000.0
-    repeat(80) {
-        val a = (2 * lo + hi) / 3
-        val b = (lo + 2 * hi) / 3
-        if (error(a) < error(b))hi = b else lo = a
+    repeat(48) {
+        val mid = (lo + hi) / 2
+        if (error(mid) > 0) hi = mid else lo = mid
     }
     return (lo + hi) / 2
 }

@@ -6,7 +6,8 @@ import android.graphics.SurfaceTexture
 import android.view.TextureView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -117,25 +118,29 @@ private fun Modifier.ratioDrag(
     vm: CameraViewModel,
     open: () -> Unit,
 ) = pointerInput(vm) {
-    var start = Offset.Zero
-    var delta = Offset.Zero
-    var steps = 0
-    detectDragGestures(onDragStart = {
-        start = it
-        delta = Offset.Zero
-        steps = 0
-    }, onDragEnd = {
-        if (start.x >= size.width - 24.dp.toPx() && delta.x <= -54.dp.toPx()) open()
-    }) { change, amount ->
-        delta += amount
-        if (start.x in 24.dp.toPx()..(size.width - 24.dp.toPx()) && abs(delta.x) > 1.5f * abs(delta.y)) {
-            change.consume()
-            val next = (-delta.x / 48.dp.toPx()).toInt()
-            if (next != steps) {
-                vm.stepRatio(next - steps)
-                steps = next
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val edge = 24.dp.toPx()
+        val right = down.position.x >= size.width - edge
+        var steps = 0
+        do {
+            val change = awaitPointerEvent().changes.first()
+            val delta = change.position - down.position
+            if (abs(delta.x) > 1.5f * abs(delta.y) && abs(delta.x) >= 12.dp.toPx()) {
+                change.consume()
+                if (right) {
+                    val duration = (change.uptimeMillis - down.uptimeMillis).coerceAtLeast(1)
+                    val fast = -delta.x * 1000 / duration >= 600.dp.toPx()
+                    if (!change.pressed && (delta.x <= -64.dp.toPx() || fast)) open()
+                } else if (down.position.x > edge) {
+                    val next = (-delta.x / 48.dp.toPx()).toInt()
+                    if (next != steps) {
+                        vm.stepRatio(next - steps)
+                        steps = next
+                    }
+                }
             }
-        }
+        } while (change.pressed)
     }
 }
 
