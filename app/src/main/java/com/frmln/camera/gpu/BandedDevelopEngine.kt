@@ -181,8 +181,8 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
             params[1] = rows.toFloat()
             params[2] = y.toFloat()
             val sampling = params[39] > 0
-            val groupsX = if (sampling)(width + 15) / 16 else (width + 7) / 8
-            val groupsY = if (sampling)(rows + 15) / 16 else (rows + 7) / 8
+            val groupsX = (width + 15) / 16
+            val groupsY = (rows + 15) / 16
             val length = if (sampling)groupsX * groupsY * 4L else width * rows * 4L
             if (!uploaded) {
                 constants.asFloatBuffer().put(params)

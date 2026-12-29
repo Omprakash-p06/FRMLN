@@ -24,9 +24,9 @@ fn sensorAt(x0:i32,y:i32)->f32 {
            mix(gain(a.x,b.y,c),gain(b.x,b.y,c),f.x),f.y);
  return (v-p[4u+s])/(p[8]-p[4u+s])*g;
 }
-var<workgroup> tile: array<f32,784>;
+var<workgroup> tile: array<f32,1296>;
 
-fn sampleAt(x:i32,y:i32)->f32 {return tile[u32(y*28+x)];}
+fn sampleAt(x:i32,y:i32)->f32 {return tile[u32(y*36+x)];}
 
 fn develop(x:i32,y:i32,site:u32)->vec3f {
  let z=sampleAt(x,y);

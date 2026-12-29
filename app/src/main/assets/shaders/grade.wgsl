@@ -45,42 +45,49 @@ fn grade(working:vec3f)->vec3f {
  let c=saturate(vec3f(tRaw)+tRaw*(1-tRaw)*direction);
  return select(1.055*pow(c,vec3f(1/2.4))-0.055,12.92*c,c<=vec3f(0.0031308));
 }
-@compute @workgroup_size(8,8)
+@compute @workgroup_size(16,16)
 fn main(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_id) local:vec3u) {
  // Sample one calibrated site per 16x16 square during the anchor pass.
- let lane=local.y*8u+local.x;
- let ox=i32(id.x-local.x)*select(1,2,p[39]>0);
- let oy=i32(id.y-local.y)*select(1,2,p[39]>0);
+ let lane=local.y*16u+local.x;
+ let ox=i32(id.x-local.x);
+ let oy=i32(id.y-local.y);
  let sampling=p[39]>0;
  let selected=(ox%16==0 && oy%16==0);
- let samples=select(784u,select(25u,0u,selected),sampling);
- for(var i=lane;i<samples;i+=64u){
-  let slot=select(i,8u+i%5u+(8u+i/5u)*28u,sampling);
-  let x=ox+i32(slot%28u)-10;
-  let y=oy+i32(slot/28u);
+ let samples=select(1296u,select(25u,0u,selected),sampling);
+ for(var i=lane;i<samples;i+=256u){
+  let slot=select(i,8u+i%5u+(8u+i/5u)*36u,sampling);
+  let x=ox+i32(slot%36u)-10;
+  let y=oy+i32(slot/36u);
   tile[slot]=sensorAt(min(x,i32(p[0])+9),min(y,i32(p[1])+19));
  }
  workgroupBarrier();
  if(sampling && selected && lane==0u){
-  pixels[(id.y/8u)*((u32(p[0])+15u)/16u)+id.x/8u]=bitcast<u32>(dot(develop(10,10,u32(p[3])),luma));
+  pixels[(id.y/16u)*((u32(p[0])+15u)/16u)+id.x/16u]=bitcast<u32>(dot(develop(10,10,u32(p[3])),luma));
  }
- for(var i=lane;i<select(576u,0u,sampling);i+=64u){
-  let tx=i32(i%24u)-8;
-  let ty=i32(i/24u)-8;
+ for(var i=lane;i<select(1032u,0u,sampling);i+=256u){
+  let tx=i32(i%32u)-8;
+  let ty=i32(i/32u)-8;
   let x=clamp(ox+tx,0,i32(p[0])-1);
   let y=clamp(oy+ty,-i32(p[2]),i32(p[38])-1-i32(p[2]));
   let site=u32((x&1)+2*((y+i32(p[2]))&1))^u32(p[3]);
   let rgb=develop(x-ox+10,y-oy+10,site);
-  working[i]=vec4f(rgb,dot(rgb,luma));
+  working[i]=dot(rgb,luma);
+  if(tx>=-2 && tx<18 && ty>=-2 && ty<18){
+   lines[u32((ty+2)*20+tx+2)]=rgb.rb-working[i];
+  }
  }
  workgroupBarrier();
  let r=i32(p[37]);
+ let i=(local.y+8u)*32u+local.x+8u;
+ var restored=vec3f(0);
+ if(!sampling){restored=restore(i,(local.y+2u)*20u+local.x+2u);}
+ workgroupBarrier();
  guided(lane,r,sampling);
  if(sampling){return;}
  if(id.x>=u32(p[0])||id.y>=u32(p[1])){return;}
- let i=(local.y+8u)*24u+local.x+8u;
+
  let outputIndex=id.y*u32(p[0])+id.x;
 
- let c=grade(spatial(lane,i,r));
+ let c=grade(spatial(lane,i,r,restored));
  pixels[outputIndex]=pack4x8unorm(vec4f(userGrade(c).bgr,1));
 }
