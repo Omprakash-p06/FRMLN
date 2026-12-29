@@ -88,11 +88,25 @@ internal class CameraSessionController(
         val sizes =
             checkNotNull(c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP))
                 .getOutputSizes(SurfaceTexture::class.java)
+        val sensorW = dimensions.first.toFloat()
+        val sensorH = dimensions.second.toFloat()
+        val sensorRatio = sensorW / sensorH
+        // Camera2 SurfaceTexture sizes are landscape (width >= height); pick full-HD+ matching sensor aspect
+        // up to 2048x1536 so portrait 1080p viewfinders render at 1:1+ native pixel sharpness.
+        val candidates =
+            sizes.filter { it.width <= 2048 && it.height <= 1536 }
+                .ifEmpty { sizes.toList() }
         val size =
-            sizes.filter {
-                it.width <= 1080
-            }.minByOrNull { abs(it.width * 3 - it.height * 4) * 10000 - it.width } ?: sizes.last()
+            candidates.minByOrNull { s ->
+                val aspectDiff = abs(s.width.toFloat() / s.height.toFloat() - sensorRatio)
+                val aspectBucket = if (aspectDiff < 0.03f) 0 else (aspectDiff * 1000).toInt()
+                aspectBucket * 100_000 - s.width * s.height
+            } ?: sizes.first()
         previewSize = size.width to size.height
+        android.util.Log.i(
+            "FRMLN",
+            "Preview stream ${size.width}x${size.height} (raw ${dimensions.first}x${dimensions.second})",
+        )
         texture.setDefaultBufferSize(size.width, size.height)
         preview = Surface(texture)
         orientation.enable()

@@ -129,7 +129,7 @@ class CameraUiStateTest {
 
     @Test
     fun utilityRailSharesExactFourTrackDeckColumnWeights() {
-        assertEquals(listOf(1f, 1f, 2f, 1f), DECK_COLUMN_WEIGHTS)
+        assertEquals(listOf(1f, 2f, 1f, 1f), DECK_COLUMN_WEIGHTS)
         assertEquals(5f, DECK_COLUMN_WEIGHTS.sum())
     }
 }

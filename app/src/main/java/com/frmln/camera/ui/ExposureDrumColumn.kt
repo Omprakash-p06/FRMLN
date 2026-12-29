@@ -3,25 +3,37 @@
 package com.frmln.camera.ui
 
 import android.view.View
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -35,14 +47,15 @@ import com.frmln.camera.ui.theme.FrmlnDimens
 import com.frmln.camera.ui.theme.FrmlnTextStyles
 import com.frmln.camera.ui.theme.SansFamily
 import com.frmln.camera.ui.theme.TABULAR_NUMERALS
+import kotlin.math.abs
+import kotlin.math.floor
 
 private const val DRUM_DRAG_STEP_DP = 24f
 
 internal data class ExposureDrumSpec(
     val label: String,
-    val prevText: String,
-    val currentText: String,
-    val nextText: String,
+    val labels: List<String>,
+    val activeIndex: Int,
     val isEditable: Boolean,
     val accent: Color,
     val enabled: Boolean,
@@ -58,22 +71,19 @@ internal fun SpeedDrumColumn(
 ) {
     val range = ctx.state.capabilities?.exposureTimeRangeNs
     val values = remember(range) { ExposureLadders.availableShutters(range) }
+    val labels = remember(values) { values.map(ExposureLadders::formatDrumShutter) }
     val activeIdx =
         remember(values, ctx.state.shutter) {
             ExposureLadders.closestShutterIndex(values, ctx.state.shutter)
         }
-    val currText =
-        values.getOrNull(activeIdx)?.let(ExposureLadders::formatDrumShutter)
-            ?: ctx.state.shutterDisplay
     val vm = ctx.actions.vm
 
     ExposureDrumColumn(
         spec =
             ExposureDrumSpec(
                 label = "SPEED",
-                prevText = values.getOrNull(activeIdx - 1)?.let(ExposureLadders::formatDrumShutter).orEmpty(),
-                currentText = currText,
-                nextText = values.getOrNull(activeIdx + 1)?.let(ExposureLadders::formatDrumShutter).orEmpty(),
+                labels = labels,
+                activeIndex = activeIdx,
                 isEditable = ctx.state.isSpeedEditable,
                 accent = ctx.accent,
                 enabled = ctx.enabled,
@@ -92,6 +102,7 @@ internal fun IsoDrumColumn(
 ) {
     val range = ctx.state.capabilities?.sensitivityRange
     val values = remember(range) { ExposureLadders.availableIsos(range) }
+    val labels = remember(values) { values.map(Int::toString) }
     val activeIdx =
         remember(values, ctx.state.sensitivity) {
             ExposureLadders.closestIsoIndex(values, ctx.state.sensitivity)
@@ -102,9 +113,8 @@ internal fun IsoDrumColumn(
         spec =
             ExposureDrumSpec(
                 label = "ISO",
-                prevText = values.getOrNull(activeIdx - 1)?.toString().orEmpty(),
-                currentText = values.getOrNull(activeIdx)?.toString() ?: ctx.state.isoDisplay,
-                nextText = values.getOrNull(activeIdx + 1)?.toString().orEmpty(),
+                labels = labels,
+                activeIndex = activeIdx,
                 isEditable = ctx.state.isIsoEditable,
                 accent = ctx.accent,
                 enabled = ctx.enabled,
@@ -122,36 +132,162 @@ internal fun ExposureDrumColumn(
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
-    val neighborColor = if (spec.isEditable) FrmlnColors.TextMuted else FrmlnColors.TextGhost
     val dragMod = if (spec.enabled) Modifier.drumDragModifier(spec, view) else Modifier
+    val currentText = spec.labels.getOrNull(spec.activeIndex).orEmpty()
+    val animatedIndex =
+        animateFloatAsState(
+            targetValue = spec.activeIndex.toFloat(),
+            animationSpec =
+                spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = 260f,
+                ),
+            label = "drum_wheel_${spec.label}",
+        )
 
-    Column(
+    BoxWithConstraints(
         modifier =
             modifier
                 .background(FrmlnColors.DeepBlack)
+                .clipToBounds()
                 .then(dragMod)
                 .semantics {
                     val stateLabel = if (spec.isEditable) "manual" else "auto locked"
-                    contentDescription = "${spec.label} ${spec.currentText} $stateLabel"
+                    contentDescription = "${spec.label} $currentText $stateLabel"
                 },
     ) {
-        DrumNeighborSlot(
-            spec.prevText,
-            neighborColor,
-            spec.enabled,
-            { handleSlotTap(spec, -1, view) },
-            Modifier.weight(1f),
+        val slotHeight = maxHeight / 3f
+        val slotHeightPx = with(LocalDensity.current) { slotHeight.toPx() }
+        DrumBackgroundTracks(spec = spec, view = view)
+        SlidingDrumValues(
+            labels = spec.labels,
+            animatedIndex = animatedIndex,
+            slotHeight = slotHeight,
+            slotHeightPx = slotHeightPx,
+            isEditable = spec.isEditable,
         )
+    }
+}
+
+@Composable
+private fun DrumBackgroundTracks(
+    spec: ExposureDrumSpec,
+    view: View,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        val topClick = if (spec.enabled) Modifier.clickable { handleSlotTap(spec, -1, view) } else Modifier
+        val midClick =
+            if (spec.enabled && !spec.isEditable) {
+                Modifier.clickable {
+                    HapticFeedbackController.lockedReject(view)
+                    spec.onLockedAttempt()
+                }
+            } else {
+                Modifier
+            }
+        val botClick = if (spec.enabled) Modifier.clickable { handleSlotTap(spec, 1, view) } else Modifier
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth().then(topClick))
         HorizontalHairline()
-        DrumActiveSlot(spec, { if (!spec.isEditable) rejectLocked(spec, view) }, Modifier.weight(1f))
+        Box(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(if (spec.isEditable) FrmlnColors.ModuleSurface else FrmlnColors.DeepBlack)
+                    .then(midClick),
+        ) {
+            DrumSlotHeader(
+                label = spec.label,
+                isEditable = spec.isEditable,
+                accent = spec.accent,
+                modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = 6.dp, vertical = 5.dp),
+            )
+            DrumWindowNotches(
+                color = if (spec.isEditable) spec.accent else FrmlnColors.GridLine,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         HorizontalHairline()
-        DrumNeighborSlot(
-            spec.nextText,
-            neighborColor,
-            spec.enabled,
-            { handleSlotTap(spec, 1, view) },
-            Modifier.weight(1f),
-        )
+        Box(modifier = Modifier.weight(1f).fillMaxWidth().then(botClick))
+    }
+}
+
+@Composable
+private fun SlidingDrumValues(
+    labels: List<String>,
+    animatedIndex: State<Float>,
+    slotHeight: androidx.compose.ui.unit.Dp,
+    slotHeightPx: Float,
+    isEditable: Boolean,
+) {
+    val anchor = floor(animatedIndex.value).toInt()
+    val start = (anchor - 1).coerceAtLeast(0)
+    val end = (anchor + 2).coerceAtMost(labels.lastIndex)
+    val centerColor = if (isEditable) FrmlnColors.TextPrimary else FrmlnColors.TextSecondary
+    val outerColor = if (isEditable) FrmlnColors.TextMuted else FrmlnColors.TextGhost
+
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        for (i in start..end) {
+            val isCenter = i == anchor
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(slotHeight)
+                        .graphicsLayer {
+                            val rel = i - animatedIndex.value
+                            translationY = rel * slotHeightPx + if (abs(rel) < 0.5f) 4.dp.toPx() else 0f
+                            val dist = abs(rel).coerceIn(0f, 2f)
+                            alpha = (1f - dist * 0.42f).coerceIn(0.18f, 1f)
+                            val s = 1f - dist * 0.08f
+                            scaleX = s
+                            scaleY = s
+                        },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = labels[i],
+                    style =
+                        FrmlnTextStyles.DrumValue.copy(
+                            fontFamily = SansFamily,
+                            fontWeight = if (isCenter && isEditable) FontWeight.SemiBold else FontWeight.Medium,
+                            fontSize = if (isCenter) 18.sp else 16.sp,
+                            fontFeatureSettings = TABULAR_NUMERALS,
+                            color = if (isCenter) centerColor else outerColor,
+                        ),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrumWindowNotches(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val cy = size.height * 0.56f
+        val notchW = 3.5.dp.toPx()
+        val notchH = 3.dp.toPx()
+        val left =
+            Path().apply {
+                moveTo(0f, cy - notchH)
+                lineTo(notchW, cy)
+                lineTo(0f, cy + notchH)
+                close()
+            }
+        val right =
+            Path().apply {
+                moveTo(size.width, cy - notchH)
+                lineTo(size.width - notchW, cy)
+                lineTo(size.width, cy + notchH)
+                close()
+            }
+        drawPath(left, color)
+        drawPath(right, color)
     }
 }
 
@@ -172,7 +308,8 @@ private fun Modifier.drumDragModifier(
             if (!spec.isEditable) {
                 if (!alerted) {
                     alerted = true
-                    rejectLocked(spec, view)
+                    HapticFeedbackController.lockedReject(view)
+                    spec.onLockedAttempt()
                 }
             } else {
                 travel += -dragY / DRUM_DRAG_STEP_DP.dp.toPx()
@@ -193,16 +330,9 @@ private fun handleSlotTap(
     if (spec.isEditable) {
         stepDrum(spec, delta, view)
     } else {
-        rejectLocked(spec, view)
+        HapticFeedbackController.lockedReject(view)
+        spec.onLockedAttempt()
     }
-}
-
-private fun rejectLocked(
-    spec: ExposureDrumSpec,
-    view: View,
-) {
-    HapticFeedbackController.lockedReject(view)
-    spec.onLockedAttempt()
 }
 
 private fun stepDrum(
@@ -213,72 +343,6 @@ private fun stepDrum(
     val clamped = spec.onStep(delta)
     spec.onFeedback(clamped)
     HapticFeedbackController.dialTick(view, clamped)
-}
-
-@Composable
-private fun DrumNeighborSlot(
-    text: String,
-    color: Color,
-    enabled: Boolean,
-    onTap: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val clickMod = if (enabled && text.isNotEmpty()) Modifier.clickable(onClick = onTap) else Modifier
-    Box(
-        modifier = modifier.fillMaxWidth().then(clickMod),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            style =
-                FrmlnTextStyles.DrumValue.copy(
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = color,
-                ),
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun DrumActiveSlot(
-    spec: ExposureDrumSpec,
-    onTapLocked: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val activeColor = if (spec.isEditable) FrmlnColors.TextPrimary else FrmlnColors.TextMuted
-    val bgColor = if (spec.isEditable) FrmlnColors.ModuleSurface else FrmlnColors.DeepBlack
-    val clickMod = if (spec.enabled && !spec.isEditable) Modifier.clickable(onClick = onTapLocked) else Modifier
-
-    Box(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .background(bgColor)
-                .then(clickMod)
-                .padding(horizontal = 6.dp, vertical = 5.dp),
-    ) {
-        DrumSlotHeader(
-            label = spec.label,
-            isEditable = spec.isEditable,
-            accent = spec.accent,
-            modifier = Modifier.align(Alignment.TopCenter),
-        )
-        Text(
-            text = spec.currentText,
-            style =
-                FrmlnTextStyles.DrumValue.copy(
-                    fontFamily = SansFamily,
-                    fontWeight = if (spec.isEditable) FontWeight.SemiBold else FontWeight.Medium,
-                    fontSize = 18.sp,
-                    fontFeatureSettings = TABULAR_NUMERALS,
-                    color = activeColor,
-                ),
-            modifier = Modifier.align(Alignment.Center).padding(top = 8.dp),
-            maxLines = 1,
-        )
-    }
 }
 
 @Composable

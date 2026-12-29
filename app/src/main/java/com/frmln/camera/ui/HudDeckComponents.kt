@@ -50,16 +50,16 @@ import com.frmln.camera.ui.theme.FrmlnDimens
 import com.frmln.camera.ui.theme.FrmlnTextStyles
 import kotlinx.coroutines.delay
 
+internal const val DECK_COL_LEFT_WEIGHT = 1f
+internal const val DECK_COL_CENTER_WEIGHT = 2f
 internal const val DECK_COL_SPEED_WEIGHT = 1f
 internal const val DECK_COL_ISO_WEIGHT = 1f
-internal const val DECK_COL_SHUTTER_WEIGHT = 2f
-internal const val DECK_COL_UTILITY_WEIGHT = 1f
 internal val DECK_COLUMN_WEIGHTS =
     listOf(
+        DECK_COL_LEFT_WEIGHT,
+        DECK_COL_CENTER_WEIGHT,
         DECK_COL_SPEED_WEIGHT,
         DECK_COL_ISO_WEIGHT,
-        DECK_COL_SHUTTER_WEIGHT,
-        DECK_COL_UTILITY_WEIGHT,
     )
 private const val DIMMED_DECK_ALPHA = 0.28f
 private const val MODE_HINT_DURATION_MS = 480L
@@ -109,11 +109,9 @@ internal fun ControlDeck(
             HorizontalHairline()
         }
         Row(modifier = Modifier.fillMaxWidth().height(matrixHeight)) {
-            SpeedDrumColumn(ctx, Modifier.weight(DECK_COL_SPEED_WEIGHT).fillMaxHeight())
+            LeftUtilityColumn(ctx, Modifier.weight(DECK_COL_LEFT_WEIGHT).fillMaxHeight())
             VerticalHairline()
-            IsoDrumColumn(ctx, Modifier.weight(DECK_COL_ISO_WEIGHT).fillMaxHeight())
-            VerticalHairline()
-            Column(modifier = Modifier.weight(DECK_COL_SHUTTER_WEIGHT).fillMaxHeight()) {
+            Column(modifier = Modifier.weight(DECK_COL_CENTER_WEIGHT).fillMaxHeight()) {
                 EvCell(ctx, Modifier.weight(1f).fillMaxWidth())
                 HorizontalHairline()
                 FrmlnLogoShutter(
@@ -130,13 +128,15 @@ internal fun ControlDeck(
                 )
             }
             VerticalHairline()
-            RightUtilityColumn(ctx, Modifier.weight(DECK_COL_UTILITY_WEIGHT).fillMaxHeight())
+            SpeedDrumColumn(ctx, Modifier.weight(DECK_COL_SPEED_WEIGHT).fillMaxHeight())
+            VerticalHairline()
+            IsoDrumColumn(ctx, Modifier.weight(DECK_COL_ISO_WEIGHT).fillMaxHeight())
         }
     }
 }
 
 @Composable
-private fun RightUtilityColumn(
+private fun LeftUtilityColumn(
     ctx: DeckContext,
     modifier: Modifier = Modifier,
 ) {

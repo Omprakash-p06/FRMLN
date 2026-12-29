@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val AUTO_METER_UI_INTERVAL_MS = 400L
+
 /**
  * Holds [CameraUiState] and owns the [WebGpuDispatcher] and [GpuSelfTest] gate.
  */
@@ -46,19 +48,45 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     var stopLabel by mutableStateOf("")
 
+    private var lastMeterUiMs = 0L
+
     fun updateMeter() {
         stopLabel = controller?.currentStop?.let { "f/$it" + if (controller?.clipped == true)" !" else "" }.orEmpty()
         val (time, iso) = controller?.reading ?: return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastMeterUiMs < AUTO_METER_UI_INTERVAL_MS) return
+        lastMeterUiMs = now
         _uiState.update { s ->
             when (s.mode) {
-                CameraMode.P ->
-                    s.copy(
-                        shutter = time,
-                        sensitivity = iso,
-                        shutterDisplay = shutterText(time),
-                        isoDisplay = iso.toString(),
-                    )
-                CameraMode.S -> s.copy(sensitivity = iso, isoDisplay = iso.toString())
+                CameraMode.P -> {
+                    val caps = s.capabilities
+                    val shutters = ExposureLadders.availableShutters(caps?.exposureTimeRangeNs)
+                    val isos = ExposureLadders.availableIsos(caps?.sensitivityRange)
+                    val snappedShutter = shutters[ExposureLadders.closestShutterIndex(shutters, time)]
+                    val snappedIso = isos[ExposureLadders.closestIsoIndex(isos, iso)]
+                    if (snappedShutter == s.shutter && snappedIso == s.sensitivity) {
+                        s
+                    } else {
+                        s.copy(
+                            shutter = snappedShutter,
+                            sensitivity = snappedIso,
+                            shutterDisplay = shutterText(snappedShutter),
+                            isoDisplay = snappedIso.toString(),
+                        )
+                    }
+                }
+                CameraMode.S -> {
+                    val isos = ExposureLadders.availableIsos(s.capabilities?.sensitivityRange)
+                    val snappedIso = isos[ExposureLadders.closestIsoIndex(isos, iso)]
+                    if (snappedIso == s.sensitivity) {
+                        s
+                    } else {
+                        s.copy(
+                            sensitivity = snappedIso,
+                            isoDisplay = snappedIso.toString(),
+                        )
+                    }
+                }
                 CameraMode.M -> s
             }
         }

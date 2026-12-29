@@ -1,4 +1,4 @@
-@file:Suppress("MagicNumber", "LongMethod", "CyclomaticComplexMethod")
+@file:Suppress("MagicNumber", "LongMethod", "CyclomaticComplexMethod", "TooManyFunctions")
 
 package com.frmln.camera.ui
 
@@ -54,67 +54,134 @@ internal fun UtilityRail(
                 .height(FrmlnDimens.UtilityRailHeight)
                 .background(FrmlnColors.DeepBlack),
     ) {
-        listOf("ROLL", s.deck[0].name, s.deck[1].name, "TOOLS").forEachIndexed { index, name ->
-            if (index > 0) VerticalHairline()
-            val active =
-                (name == "GRID" && s.gridEnabled) ||
-                    (name == "TOOLS" && toolsActiveCount > 0) ||
-                    s.assists.any { it.name == name }
-            val clickMod =
-                if (enabled) {
-                    Modifier.combinedClickable(
-                        onLongClick = { vm.panel(if (index in 1..2) "Slot $index" else "TOOLS") },
-                        onClick = { vm.activate(name) },
-                    )
-                } else {
-                    Modifier
-                }
-            Box(
-                modifier =
-                    Modifier
-                        .weight(DECK_COLUMN_WEIGHTS[index])
-                        .fillMaxHeight()
-                        .background(if (active) accent.copy(alpha = 0.08f) else FrmlnColors.DeepBlack)
-                        .then(clickMod)
-                        .padding(horizontal = 6.dp),
+        // Col 1 (1f): aligns with LENS / MODE / FOCUS
+        RailCell(
+            name = "ROLL",
+            value = s.caption("ROLL", false, toolsActiveCount),
+            active = false,
+            accent = accent,
+            enabled = enabled,
+            onClick = { vm.activate("ROLL") },
+            onLongClick = { vm.panel("TOOLS") },
+            modifier = Modifier.weight(DECK_COL_LEFT_WEIGHT).fillMaxHeight(),
+        )
+        VerticalHairline()
+        // Col 2 (2f): aligns with EV + Shutter; centered split aligns with EV 0 needle & shutter dot
+        Row(modifier = Modifier.weight(DECK_COL_CENTER_WEIGHT).fillMaxHeight()) {
+            val slot0 = s.deck[0].name
+            val slot0Active = (slot0 == "GRID" && s.gridEnabled) || s.assists.any { it.name == slot0 }
+            RailCell(
+                name = slot0,
+                value = s.caption(slot0, slot0Active, toolsActiveCount),
+                active = slot0Active,
+                accent = accent,
+                enabled = enabled,
+                onClick = { vm.activate(slot0) },
+                onLongClick = { vm.panel("Slot 1") },
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
+            VerticalHairline()
+            val slot1 = s.deck[1].name
+            val slot1Active = (slot1 == "GRID" && s.gridEnabled) || s.assists.any { it.name == slot1 }
+            RailCell(
+                name = slot1,
+                value = s.caption(slot1, slot1Active, toolsActiveCount),
+                active = slot1Active,
+                accent = accent,
+                enabled = enabled,
+                onClick = { vm.activate(slot1) },
+                onLongClick = { vm.panel("Slot 2") },
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
+        }
+        VerticalHairline()
+        // Col 3 (1f): aligns with SPEED drum
+        RailCell(
+            name = "LOOK",
+            value = s.look.label,
+            active = s.look != LookId.NEUT,
+            accent = accent,
+            enabled = enabled,
+            onClick = { vm.cycleLook() },
+            onLongClick = { vm.panel("LUT") },
+            modifier = Modifier.weight(DECK_COL_SPEED_WEIGHT).fillMaxHeight(),
+        )
+        VerticalHairline()
+        // Col 4 (1f): aligns with ISO drum
+        RailCell(
+            name = "TOOLS",
+            value = s.caption("TOOLS", toolsActiveCount > 0, toolsActiveCount),
+            active = toolsActiveCount > 0,
+            accent = accent,
+            enabled = enabled,
+            onClick = { vm.activate("TOOLS") },
+            onLongClick = { vm.panel("TOOLS") },
+            modifier = Modifier.weight(DECK_COL_ISO_WEIGHT).fillMaxHeight(),
+        )
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+@Suppress("LongParameterList")
+private fun RailCell(
+    name: String,
+    value: String,
+    active: Boolean,
+    accent: Color,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val clickMod =
+        if (enabled) {
+            Modifier.combinedClickable(onLongClick = onLongClick, onClick = onClick)
+        } else {
+            Modifier
+        }
+    Box(
+        modifier =
+            modifier
+                .background(if (active) accent.copy(alpha = 0.08f) else FrmlnColors.DeepBlack)
+                .then(clickMod)
+                .padding(horizontal = 4.dp),
+    ) {
+        Column(
+            modifier = Modifier.align(Alignment.Center),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Column(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = name,
-                            style =
-                                FrmlnTextStyles.MicroLabel.copy(
-                                    fontSize = 8.5.sp,
-                                    color = if (active) accent else FrmlnColors.TextSecondary,
-                                ),
-                            maxLines = 1,
-                        )
-                        if (active) {
-                            Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(accent))
-                        }
-                    }
-                    Text(
-                        text = s.caption(name, active, toolsActiveCount),
-                        style =
-                            FrmlnTextStyles.Telemetry.copy(
-                                fontFamily = SansFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.sp,
-                                fontFeatureSettings = TABULAR_NUMERALS,
-                                color = if (active) FrmlnColors.TextPrimary else FrmlnColors.TextMuted,
-                            ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Text(
+                    text = name,
+                    style =
+                        FrmlnTextStyles.MicroLabel.copy(
+                            fontSize = 8.5.sp,
+                            color = if (active) accent else FrmlnColors.TextSecondary,
+                        ),
+                    maxLines = 1,
+                )
+                if (active) {
+                    Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(accent))
                 }
             }
+            Text(
+                text = value,
+                style =
+                    FrmlnTextStyles.Telemetry.copy(
+                        fontFamily = SansFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 10.5.sp,
+                        fontFeatureSettings = TABULAR_NUMERALS,
+                        color = if (active) FrmlnColors.TextPrimary else FrmlnColors.TextMuted,
+                    ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
