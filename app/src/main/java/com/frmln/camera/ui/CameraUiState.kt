@@ -147,6 +147,8 @@ data class CameraUiState(
     val isoDisplay: String = "400",
     val focusDisplay: String = "AUTO",
     val c2paStatus: C2paBadgeStatus = C2paBadgeStatus.UNSIGNED,
+    val geo: Boolean = false,
+    val gps: android.location.Location? = null,
     val cube: Cube? = null,
     val mix: Int = 100,
     val lutId: String = "",

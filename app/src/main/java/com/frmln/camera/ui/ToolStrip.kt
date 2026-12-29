@@ -29,20 +29,22 @@ internal fun ToolStrip(
     vm: CameraViewModel,
 ) {
     val accent = Color(s.accentTheme.colorArgb)
-    HorizontalHairline()
-    Row(Modifier.fillMaxWidth().height(48.dp)) {
-        listOf("ROLL", s.deck[0].name, s.deck[1].name, "TOOLS").forEachIndexed { i, name ->
-            if (i > 0)VerticalHairline()
-            val active = name == "GRID" && s.gridEnabled || s.assists.any { it.name == name }
-            Text(
-                name,
-                Modifier.weight(1f).combinedClickable(onLongClick = {
-                    vm.panel(if (i in 1..2)"Slot $i" else "TOOLS")
-                }, onClick = { vm.activate(name) }).padding(vertical = 16.dp),
-                color = if (active)accent else FrmlnColors.TextPrimary,
-                textAlign = TextAlign.Center,
-                style = FrmlnTextStyles.MicroLabel,
-            )
+    if (!s.settingsOpen)HorizontalHairline()
+    if (!s.settingsOpen) {
+        Row(Modifier.fillMaxWidth().height(48.dp)) {
+            listOf("ROLL", s.deck[0].name, s.deck[1].name, "TOOLS").forEachIndexed { i, name ->
+                if (i > 0)VerticalHairline()
+                val active = name == "GRID" && s.gridEnabled || s.assists.any { it.name == name }
+                Text(
+                    name,
+                    Modifier.weight(1f).combinedClickable(onLongClick = {
+                        vm.panel(if (i in 1..2)"Slot $i" else "TOOLS")
+                    }, onClick = { vm.activate(name) }).padding(vertical = 16.dp),
+                    color = if (active)accent else FrmlnColors.TextPrimary,
+                    textAlign = TextAlign.Center,
+                    style = FrmlnTextStyles.MicroLabel,
+                )
+            }
         }
     }
     if (s.panel == "ROLL") {

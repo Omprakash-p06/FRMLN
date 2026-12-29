@@ -119,7 +119,7 @@ fun PlaceholderHudScreen(
             }
         }
 
-        if (!state.settingsOpen) ToolStrip(state, actions.vm)
+        ToolStrip(state, actions.vm)
         ControlDeck(
             state = state,
             actions = actions,

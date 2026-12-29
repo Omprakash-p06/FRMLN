@@ -141,9 +141,17 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private val location = com.frmln.camera.camera.LocationProvider(application)
+
+    fun geo(enabled: Boolean) {
+        _uiState.update { it.copy(geo = enabled) }
+        location.refresh(enabled)
+    }
+
     fun attach(texture: SurfaceTexture) {
         detach()
         val state = _uiState.value
+        location.refresh(state.geo)
         if (state.capabilities?.largestRawSize == null) return
         _uiState.update { it.copy(notice = "", captureProgress = 0f, processingProgress = 0f) }
         controller =
@@ -169,6 +177,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun detach() {
+        location.refresh(false)
         controller?.close()
         controller = null
         _uiState.update { it.copy(busy = false) }
@@ -459,7 +468,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     processingProgress = 0f,
                     capturePulseId = state.capturePulseId + 1,
                 )
-            camera.shoot(state, engine)
+            camera.shoot(state.copy(gps = location.fresh()), engine)
+            location.refresh(state.geo)
         }
     }
 
