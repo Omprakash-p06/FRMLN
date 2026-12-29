@@ -10,13 +10,17 @@ plugins {
 }
 
 val keystorePropsFile = rootProject.file("keystore.properties")
-val keystoreProps = Properties().apply {
-    if (keystorePropsFile.exists()) {
-        keystorePropsFile.inputStream().use { load(it) }
+val keystoreProps =
+    Properties().apply {
+        if (keystorePropsFile.exists()) {
+            keystorePropsFile.inputStream().use { load(it) }
+        }
     }
-}
 
-fun signingProp(propKey: String, envKey: String): String? =
+fun signingProp(
+    propKey: String,
+    envKey: String,
+): String? =
     keystoreProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
         ?: System.getenv(envKey)?.takeIf { it.isNotBlank() }
 
@@ -24,9 +28,10 @@ val releaseStorePath = signingProp("storeFile", "FRMLN_KEYSTORE_PATH")
 val releaseStorePassword = signingProp("storePassword", "FRMLN_STORE_PASSWORD")
 val releaseKeyAlias = signingProp("keyAlias", "FRMLN_KEY_ALIAS")
 val releaseKeyPassword = signingProp("keyPassword", "FRMLN_KEY_PASSWORD")
-val releaseStoreFile: File? = releaseStorePath?.let { path ->
-    File(path).let { if (it.isAbsolute) it else rootProject.file(path) }
-}
+val releaseStoreFile: File? =
+    releaseStorePath?.let { path ->
+        File(path).let { if (it.isAbsolute) it else rootProject.file(path) }
+    }
 val hasReleaseSigning =
     releaseStoreFile?.exists() == true &&
         releaseStorePassword != null &&
@@ -35,7 +40,7 @@ val hasReleaseSigning =
 
 android {
     namespace = "com.frmln.camera"
-    compileSdk = 35
+    compileSdk = 36 // Required by c2pa-android:0.1.2 (and androidx.core 1.17.0); targetSdk stays 35
 
     defaultConfig {
         applicationId = "com.frmln.camera"
@@ -47,6 +52,8 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
+        buildConfigField("String", "FRMLN_C2PA_TSA_URL", "\"\"")
+        buildConfigField("String", "FRMLN_ATTESTATION_BASE_URL", "\"\"")
     }
 
     signingConfigs {
@@ -69,7 +76,7 @@ android {
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
+                "proguard-rules.pro",
             )
         }
     }
@@ -86,6 +93,12 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    packaging {
+        resources {
+            excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+        }
     }
 
     lint {

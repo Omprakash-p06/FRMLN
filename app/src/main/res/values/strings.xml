@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FRMLN</string>
+    <string name="permission_rationale">FRMLN needs camera access to capture RAW stills.</string>
+    <string name="permission_grant">Grant camera access</string>
+    <string name="permission_open_settings">Open app settings</string>
+    <string name="permission_not_now">Not now</string>
+    <string name="raw_unsupported_banner">RAW capture is not supported on this device</string>
+    <string name="gpu_unavailable_chip">GPU unavailable — RAW only</string>
+</resources>
