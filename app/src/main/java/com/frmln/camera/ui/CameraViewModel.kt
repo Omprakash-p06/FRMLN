@@ -1,13 +1,16 @@
 package com.frmln.camera.ui
 
+import android.app.Application
 import android.hardware.camera2.CameraManager
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.frmln.camera.camera.CameraCapabilityProbe
 import com.frmln.camera.camera.CameraProbeResult
+import com.frmln.camera.gpu.BandedDevelopEngine
 import com.frmln.camera.gpu.GpuSelfTest
 import com.frmln.camera.gpu.GpuState
 import com.frmln.camera.gpu.WebGpuDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,9 +20,14 @@ import kotlinx.coroutines.launch
 /**
  * Holds [CameraUiState] and owns the Milestone 0 [WebGpuDispatcher] and [GpuSelfTest] gate.
  */
-class CameraViewModel : ViewModel() {
+class CameraViewModel(application: Application) : AndroidViewModel(application) {
     private val webGpuDispatcher = WebGpuDispatcher()
-    private val gpuSelfTest = GpuSelfTest(gpuDispatcher = webGpuDispatcher.dispatcher)
+    internal var engine: BandedDevelopEngine? = null
+    private val gpuSelfTest =
+        GpuSelfTest(webGpuDispatcher.dispatcher) {
+            checkNotNull(engine).verify()
+            GpuSelfTest.BackendProbeOutcome.Passed("RAW shader verified")
+        }
 
     private val _uiState = MutableStateFlow(CameraUiState())
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
@@ -70,10 +78,19 @@ class CameraViewModel : ViewModel() {
         }
     }
 
-    fun runGpuSelfTest() {
+    private fun runGpuSelfTest() {
         _uiState.update { it.copy(gpuState = GpuState.Testing) }
-        viewModelScope.launch {
+        viewModelScope.launch(webGpuDispatcher.dispatcher) {
+            val initStart = System.nanoTime()
+            engine =
+                runCatching { BandedDevelopEngine(getApplication<Application>()) }.getOrElse { problem ->
+                    android.util.Log.e("FRMLN", "GPU startup failed", problem)
+                    _uiState.update { it.copy(gpuState = GpuState.Unavailable("GPU startup failed")) }
+                    return@launch
+                }
+            android.util.Log.i("FRMLN", "GPU initialization ns=" + (System.nanoTime() - initStart))
             val result = gpuSelfTest.run()
+            android.util.Log.i("FRMLN", result.toString())
             _uiState.update { it.copy(gpuState = result.gpuState) }
         }
     }
@@ -104,6 +121,9 @@ class CameraViewModel : ViewModel() {
 
     override fun onCleared() {
         super.onCleared()
-        webGpuDispatcher.close()
+        CoroutineScope(webGpuDispatcher.dispatcher).launch {
+            engine?.close()
+            webGpuDispatcher.close()
+        }
     }
 }
