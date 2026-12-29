@@ -34,7 +34,8 @@ import com.frmln.camera.audio.MechanicalCue
 import com.frmln.camera.ui.theme.FrmlnColors
 import com.frmln.camera.ui.theme.FrmlnDimens
 import com.frmln.camera.ui.theme.FrmlnTextStyles
-import com.frmln.camera.ui.theme.MonoFamily
+import com.frmln.camera.ui.theme.SansFamily
+import com.frmln.camera.ui.theme.TABULAR_NUMERALS
 
 private const val DRUM_DRAG_STEP_DP = 26f
 
@@ -183,10 +184,12 @@ private fun DrumNeighborSlot(
     ) {
         Text(
             text = text,
-            fontFamily = MonoFamily,
-            fontWeight = FontWeight.Medium,
-            fontSize = 15.sp,
-            color = color,
+            style =
+                FrmlnTextStyles.DrumValue.copy(
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = color,
+                ),
             maxLines = 1,
         )
     }
@@ -231,10 +234,14 @@ private fun DrumActiveSlot(
         )
         Text(
             text = spec.currentText,
-            fontFamily = MonoFamily,
-            fontWeight = if (spec.isLocked) FontWeight.SemiBold else FontWeight.Medium,
-            fontSize = 17.sp,
-            color = activeColor,
+            style =
+                FrmlnTextStyles.DrumValue.copy(
+                    fontFamily = SansFamily,
+                    fontWeight = if (spec.isLocked) FontWeight.SemiBold else FontWeight.Medium,
+                    fontSize = 18.sp,
+                    fontFeatureSettings = TABULAR_NUMERALS,
+                    color = activeColor,
+                ),
             modifier = Modifier.align(Alignment.Center).padding(top = 8.dp),
             maxLines = 1,
         )

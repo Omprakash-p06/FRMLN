@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.sp
 import com.frmln.camera.audio.HapticFeedbackController
 import com.frmln.camera.ui.theme.FrmlnColors
 import com.frmln.camera.ui.theme.FrmlnTextStyles
-import com.frmln.camera.ui.theme.MonoFamily
 import com.frmln.camera.ui.theme.SansFamily
 
 /**
@@ -146,16 +145,16 @@ private fun KeepShootingHandle(onDismiss: () -> Unit) {
     ) {
         Text(
             text = "KEEP  ↓",
-            fontFamily = MonoFamily,
-            fontWeight = FontWeight.Medium,
+            fontFamily = SansFamily,
+            fontWeight = FontWeight.SemiBold,
             fontSize = 11.sp,
             letterSpacing = 1.4.sp,
             color = FrmlnColors.TextPrimary,
         )
         Text(
             text = "SHOOTING",
-            fontFamily = MonoFamily,
-            fontWeight = FontWeight.Medium,
+            fontFamily = SansFamily,
+            fontWeight = FontWeight.SemiBold,
             fontSize = 11.sp,
             letterSpacing = 1.4.sp,
             color = FrmlnColors.TextPrimary,
@@ -252,10 +251,10 @@ private fun FormatOption(
     Column(modifier = Modifier.clickable(onClick = onClick).padding(vertical = 4.dp)) {
         Text(
             text = title,
-            fontFamily = MonoFamily,
+            fontFamily = SansFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = 13.sp,
-            letterSpacing = 1.sp,
+            letterSpacing = 0.8.sp,
             color = textColor,
         )
         Text(

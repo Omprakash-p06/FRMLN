@@ -22,25 +22,38 @@ val SansFamily =
         Font(resId = R.font.inter_semibold, weight = FontWeight.SemiBold),
     )
 
-private const val TABULAR_NUMERALS = "tnum"
+const val TABULAR_NUMERALS = "tnum"
 
 object FrmlnTextStyles {
     val HeroValue =
         TextStyle(
-            fontFamily = MonoFamily,
+            fontFamily = SansFamily,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 20.sp,
-            lineHeight = 24.sp,
+            fontSize = 22.sp,
+            lineHeight = 26.sp,
+            letterSpacing = (-0.02).em,
             fontFeatureSettings = TABULAR_NUMERALS,
             color = FrmlnColors.TextPrimary,
         )
 
     val TileValue =
         TextStyle(
-            fontFamily = MonoFamily,
+            fontFamily = SansFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 18.sp,
             lineHeight = 22.sp,
+            letterSpacing = (-0.015).em,
+            fontFeatureSettings = TABULAR_NUMERALS,
+            color = FrmlnColors.TextPrimary,
+        )
+
+    val DrumValue =
+        TextStyle(
+            fontFamily = SansFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 18.sp,
+            lineHeight = 22.sp,
+            letterSpacing = (-0.015).em,
             fontFeatureSettings = TABULAR_NUMERALS,
             color = FrmlnColors.TextPrimary,
         )
@@ -52,6 +65,7 @@ object FrmlnTextStyles {
             fontSize = 11.sp,
             lineHeight = 14.sp,
             letterSpacing = 0.04.em,
+            fontFeatureSettings = TABULAR_NUMERALS,
             color = FrmlnColors.TextPrimary,
         )
 
@@ -67,21 +81,22 @@ object FrmlnTextStyles {
 
     val Telemetry =
         TextStyle(
-            fontFamily = MonoFamily,
-            fontWeight = FontWeight.Normal,
-            fontSize = 9.sp,
+            fontFamily = SansFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 10.sp,
             lineHeight = 12.sp,
+            letterSpacing = 0.04.em,
             fontFeatureSettings = TABULAR_NUMERALS,
             color = FrmlnColors.TextSecondary,
         )
 
     val Wordmark =
         TextStyle(
-            fontFamily = MonoFamily,
-            fontWeight = FontWeight.Medium,
+            fontFamily = SansFamily,
+            fontWeight = FontWeight.SemiBold,
             fontSize = 16.sp,
             lineHeight = 20.sp,
-            letterSpacing = 0.18.em,
+            letterSpacing = 0.22.em,
             color = FrmlnColors.TextPrimary,
         )
 }

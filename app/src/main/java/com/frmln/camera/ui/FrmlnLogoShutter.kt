@@ -11,9 +11,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -21,12 +20,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -55,8 +56,6 @@ internal data class FrmlnLogoShutterState(
     val isComplete: Boolean get() = captureProgress >= 1f && processingProgress >= 1f
 }
 
-internal typealias LogoShutterState = FrmlnLogoShutterState
-
 private class LogoShutterPaths {
     val measure = PathMeasure()
     val topLeftFull = Path()
@@ -73,22 +72,24 @@ private data class ShutterAnimations(
 )
 
 /**
- * Hero shutter control built from FRMLN's 3-primitive Diagonal Frameline + Capture Dot mark.
+ * Integrated circular FRMLN shutter control flush within the hairline modular grid.
  *
- * - Top-left bracket (`┌`) animates live capture progress (precapture -> exposure -> RAW handoff).
- * - Bottom-right bracket (`┘`) animates live processing/saving progress (DNG -> WebGPU -> JPEG).
- * - Center dot (`●`) compresses mechanically on press and pulses gently while active.
+ * - Solid active-accent circular disc with FRMLN's 3-primitive mark (`┌ ● ┘`) engraved in matte obsidian.
+ * - Top-left engraved bracket (`┌`) sweeps bright Bone White for live capture progress.
+ * - Bottom-right engraved bracket (`┘`) sweeps Bone White -> Signal Green for live processing/saving progress.
+ * - Strict tap-slop + bottom system-gesture exclusion prevents accidental captures on Home/Recents swipes.
  */
 @Composable
 internal fun FrmlnLogoShutter(
-    spec: LogoShutterState,
+    spec: FrmlnLogoShutterState,
     onProgressSettled: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
+    var isPressed by remember { mutableStateOf(false) }
+    val currentEnabled by rememberUpdatedState(spec.enabled)
+    val currentClick by rememberUpdatedState(onClick)
 
     LaunchedEffect(spec.isComplete) {
         if (spec.isComplete) {
@@ -105,14 +106,14 @@ internal fun FrmlnLogoShutter(
             modifier
                 .fillMaxSize()
                 .background(FrmlnColors.DeepBlack)
-                .clickable(
-                    enabled = spec.enabled,
-                    interactionSource = interactionSource,
-                    indication = null,
-                ) {
-                    HapticFeedbackController.shutter(view)
-                    onClick()
-                }
+                .shutterTapGuard(
+                    isEnabled = { currentEnabled },
+                    onPressedChange = { isPressed = it },
+                    onConfirmedTap = {
+                        HapticFeedbackController.shutter(view)
+                        currentClick()
+                    },
+                )
                 .semantics {
                     contentDescription = "FRMLN Shutter"
                     stateDescription =
@@ -131,9 +132,63 @@ internal fun FrmlnLogoShutter(
     }
 }
 
+/**
+ * Fires only on a deliberate stationary single-finger tap inside the circular shutter,
+ * rejecting bottom-edge system Home/Recents swipes and drags exceeding 12dp.
+ */
+private fun Modifier.shutterTapGuard(
+    isEnabled: () -> Boolean,
+    onPressedChange: (Boolean) -> Unit,
+    onConfirmedTap: () -> Unit,
+): Modifier =
+    pointerInput(Unit) {
+        val maxSlopPx = 12.dp.toPx()
+        val bottomGuardPx = 22.dp.toPx()
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = true)
+            val center = Offset(size.width * 0.5f, size.height * 0.5f)
+            val hitRadius = minOf(size.width, size.height) * 0.48f
+            val canStart =
+                isEnabled() &&
+                    down.position.y <= size.height - bottomGuardPx &&
+                    (down.position - center).getDistance() <= hitRadius
+            if (!canStart) return@awaitEachGesture
+
+            onPressedChange(true)
+            var confirmed = false
+            var done = false
+            while (!done) {
+                val event = awaitPointerEvent()
+                val active = event.changes.firstOrNull { it.id == down.id }
+                if (active == null || !isTapStillValid(event.changes.size, down, active, maxSlopPx)) {
+                    done = true
+                } else if (!active.pressed) {
+                    confirmed = (active.position - center).getDistance() <= hitRadius
+                    active.consume()
+                    done = true
+                }
+            }
+            onPressedChange(false)
+            if (confirmed && isEnabled()) {
+                onConfirmedTap()
+            }
+        }
+    }
+
+private fun isTapStillValid(
+    pointerCount: Int,
+    down: androidx.compose.ui.input.pointer.PointerInputChange,
+    active: androidx.compose.ui.input.pointer.PointerInputChange,
+    maxSlopPx: Float,
+): Boolean {
+    val withinSlop = (active.position - down.position).getDistance() <= maxSlopPx
+    val withinTime = (active.uptimeMillis - down.uptimeMillis) <= MAX_TAP_DURATION_MS
+    return pointerCount == 1 && !active.isConsumed && withinSlop && withinTime
+}
+
 @Composable
 private fun rememberShutterAnimations(
-    spec: LogoShutterState,
+    spec: FrmlnLogoShutterState,
     isPressed: Boolean,
 ): ShutterAnimations {
     val pressScale =
@@ -157,11 +212,11 @@ private fun rememberShutterAnimations(
     val pulseTransition = rememberInfiniteTransition(label = "shutter_pulse")
     val pulse =
         pulseTransition.animateFloat(
-            initialValue = 0.92f,
-            targetValue = 1.08f,
+            initialValue = 0.88f,
+            targetValue = 1.12f,
             animationSpec =
                 infiniteRepeatable(
-                    animation = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+                    animation = tween(durationMillis = 460, easing = FastOutSlowInEasing),
                     repeatMode = RepeatMode.Reverse,
                 ),
             label = "dot_pulse",
@@ -170,73 +225,73 @@ private fun rememberShutterAnimations(
 }
 
 private fun DrawScope.drawFrmlnLogoShutter(
-    spec: LogoShutterState,
+    spec: FrmlnLogoShutterState,
     animations: ShutterAnimations,
     paths: LogoShutterPaths,
 ) {
-    val side = size.minDimension * animations.pressScale.value
-    val left = (size.width - side) * 0.5f
-    val top = (size.height - side) * 0.5f
-    val radius = CornerRadius(side * 0.08f, side * 0.08f)
+    val diameter = size.minDimension * 0.92f * animations.pressScale.value
+    val radius = diameter * 0.5f
+    val center = Offset(size.width * 0.5f, size.height * 0.5f)
+    val discColor = if (spec.enabled) spec.accentColor else FrmlnColors.TextGhost
 
-    // Machined recessed housing plate giving the square FRMLN mark strong physical presence
-    drawRoundRect(
-        color = FrmlnColors.ModuleSurface,
-        topLeft = Offset(left, top),
-        size = Size(side, side),
-        cornerRadius = radius,
-    )
-    drawRoundRect(
-        color = if (spec.isActivePipeline) spec.accentColor.copy(alpha = 0.55f) else FrmlnColors.GridLine,
-        topLeft = Offset(left, top),
-        size = Size(side, side),
-        cornerRadius = radius,
-        style = Stroke(width = 1.dp.toPx()),
-    )
+    // Solid flush circular shutter disc matching the hairline grid aesthetic
+    drawCircle(color = discColor, radius = radius, center = center)
 
-    populateBracketPaths(paths = paths, left = left, top = top, side = side)
-    val strokePx = (side * 0.068f).coerceAtLeast(3.dp.toPx())
-    val idleColor = if (spec.enabled) FrmlnColors.TextPrimary else FrmlnColors.TextMuted
+    // Engraved FRMLN 3-primitive mark centered cleanly inside the shutter disc
+    val markSpan = diameter * 0.48f
+    val left = center.x - markSpan * 0.5f
+    val top = center.y - markSpan * 0.5f
+    populateBracketPaths(paths = paths, left = left, top = top, span = markSpan)
+
+    val strokePx = (markSpan * 0.115f).coerceAtLeast(2.6.dp.toPx())
+    val engravedIdle = FrmlnColors.DeepBlack
+    val engravedTrack = FrmlnColors.DeepBlack.copy(alpha = 0.42f)
 
     // Line 1 (Top-Left `┌`): Capture progress
-    val capColor = if (spec.isComplete) FrmlnColors.AccentSignal else spec.accentColor
-    drawBracketProgress(
-        fullPath = paths.topLeftFull,
-        trimPath = paths.topLeftTrim,
-        measure = paths.measure,
-        style = BracketPaint(animations.capture.value, spec.isActivePipeline, idleColor, capColor, strokePx),
-    )
+    val capStyle =
+        BracketPaint(
+            progress = animations.capture.value,
+            isActivePipeline = spec.isActivePipeline,
+            idleColor = engravedIdle,
+            trackColor = engravedTrack,
+            activeColor = FrmlnColors.TextPrimary,
+            strokeWidth = strokePx,
+        )
+    drawBracketProgress(paths.topLeftFull, paths.topLeftTrim, paths.measure, capStyle)
 
-    // Line 2 (Bottom-Right `┘`): Processing & saving progress
+    // Line 2 (Bottom-Right `┘`): Processing / saving progress
     val procProgress = animations.processing.value
-    val procColor =
-        if (spec.isComplete) {
-            FrmlnColors.AccentSignal
-        } else {
-            lerp(FrmlnColors.AccentAmber, FrmlnColors.AccentSignal, procProgress)
-        }
-    drawBracketProgress(
-        fullPath = paths.bottomRightFull,
-        trimPath = paths.bottomRightTrim,
-        measure = paths.measure,
-        style = BracketPaint(procProgress, spec.isActivePipeline, idleColor, procColor, strokePx),
-    )
+    val procMix = if (spec.isComplete) 1f else procProgress * 0.65f
+    val procColor = lerp(FrmlnColors.TextPrimary, FrmlnColors.AccentSignal, procMix)
+    val procStyle =
+        BracketPaint(
+            progress = procProgress,
+            isActivePipeline = spec.isActivePipeline,
+            idleColor = engravedIdle,
+            trackColor = engravedTrack,
+            activeColor = procColor,
+            strokeWidth = strokePx,
+        )
+    drawBracketProgress(paths.bottomRightFull, paths.bottomRightTrim, paths.measure, procStyle)
 
-    drawCenterDot(spec = spec, pulse = animations.pulse.value, left = left, top = top, side = side)
+    // Engraved center capture dot (`●`)
+    val baseDot = markSpan * 0.135f
+    val dotRadius = if (spec.isActivePipeline && !spec.isComplete) baseDot * animations.pulse.value else baseDot
+    val dotColor = if (spec.isActivePipeline) FrmlnColors.TextPrimary else FrmlnColors.DeepBlack
+    drawCircle(color = dotColor, radius = dotRadius, center = center)
 }
 
 private fun populateBracketPaths(
     paths: LogoShutterPaths,
     left: Float,
     top: Float,
-    side: Float,
+    span: Float,
 ) {
-    val pad = side * 0.21f
-    val arm = side * 0.27f
-    val x0 = left + pad
-    val y0 = top + pad
-    val x1 = left + side - pad
-    val y1 = top + side - pad
+    val arm = span * 0.44f
+    val x0 = left
+    val y0 = top
+    val x1 = left + span
+    val y1 = top + span
 
     paths.topLeftFull.reset()
     paths.topLeftFull.moveTo(x0, y0 + arm)
@@ -249,36 +304,11 @@ private fun populateBracketPaths(
     paths.bottomRightFull.lineTo(x1 - arm, y1)
 }
 
-private fun DrawScope.drawCenterDot(
-    spec: LogoShutterState,
-    pulse: Float,
-    left: Float,
-    top: Float,
-    side: Float,
-) {
-    val baseRadius = side * 0.115f
-    val dotRadius = if (spec.isActivePipeline && !spec.isComplete) baseRadius * pulse else baseRadius
-    val dotColor =
-        when {
-            !spec.enabled -> FrmlnColors.TextMuted
-            spec.isComplete -> FrmlnColors.AccentSignal
-            else -> spec.accentColor
-        }
-    val center = Offset(left + side * 0.5f, top + side * 0.5f)
-    if (spec.isActivePipeline) {
-        drawCircle(
-            color = dotColor.copy(alpha = 0.24f),
-            radius = dotRadius * 1.48f,
-            center = center,
-        )
-    }
-    drawCircle(color = dotColor, radius = dotRadius, center = center)
-}
-
 private data class BracketPaint(
     val progress: Float,
     val isActivePipeline: Boolean,
     val idleColor: Color,
+    val trackColor: Color,
     val activeColor: Color,
     val strokeWidth: Float,
 )
@@ -294,7 +324,7 @@ private fun DrawScope.drawBracketProgress(
         drawPath(path = fullPath, color = style.idleColor, style = stroke)
         return
     }
-    drawPath(path = fullPath, color = FrmlnColors.GridLine, style = stroke)
+    drawPath(path = fullPath, color = style.trackColor, style = stroke)
     if (style.progress > 0f) {
         measure.setPath(fullPath, false)
         trimPath.reset()
@@ -309,3 +339,4 @@ private fun DrawScope.drawBracketProgress(
 }
 
 private const val COMPLETION_HOLD_MS = 480L
+private const val MAX_TAP_DURATION_MS = 750L

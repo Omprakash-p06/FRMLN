@@ -31,7 +31,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.frmln.camera.ui.theme.FrmlnColors
 import com.frmln.camera.ui.theme.FrmlnTextStyles
-import com.frmln.camera.ui.theme.MonoFamily
+import com.frmln.camera.ui.theme.SansFamily
+import com.frmln.camera.ui.theme.TABULAR_NUMERALS
 
 @Composable
 internal fun ViewfinderGuidesCanvas(
@@ -152,10 +153,14 @@ internal fun CurtainDragBar(
         ) {
             Text(
                 text = state.ratio.portraitBadgeLabel,
-                fontFamily = MonoFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 11.sp,
-                color = FrmlnColors.TextPrimary,
+                style =
+                    FrmlnTextStyles.PillLabel.copy(
+                        fontFamily = SansFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                        fontFeatureSettings = TABULAR_NUMERALS,
+                        color = FrmlnColors.TextPrimary,
+                    ),
             )
         }
     }
@@ -185,10 +190,13 @@ private fun BottomStatusChip(
     ) {
         Text(
             text = "${state.look.label} · $formatTag",
-            fontFamily = MonoFamily,
-            fontWeight = FontWeight.Medium,
-            fontSize = 10.sp,
-            color = FrmlnColors.TextPrimary,
+            style =
+                FrmlnTextStyles.Telemetry.copy(
+                    fontFamily = SansFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 10.sp,
+                    color = FrmlnColors.TextPrimary,
+                ),
         )
         Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(dotColor))
     }
