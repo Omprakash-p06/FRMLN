@@ -155,3 +155,10 @@ Street Mono changed both look and ratio. Long press reassigned GRID to HISTO and
     - **C2PA provenance:** `matched=true` (`VERIFIED MERGE` badge) and embedded C2PA manifest containing `frmln.combined: true` confirmed in the combined master.
   - Visual screenshot inspection also caught and fixed two gallery polish items: clipped zoomed pager bounds (`.clipToBounds()`) so zoomed frames never overlap top/bottom bars, and tightened badge color matching so `UNVERIFIED` renders amber rather than green.
 
+## 2026-12-30 - RC4 RAW renderer compatibility
+
+- The reported gray mismatch occurs on a synthetic mosaic before any real camera metadata is used. Desktop runs did not reproduce it. A specific mobile compiler or synchronization fault remains unconfirmed.
+- Separately reproduced an all-zero anchor pass. A reversed selection skipped every 5x5 sample. The corrected pass produces 0.18 for the neutral fixture. Both renderers must now pass the anchor, gray, alpha and red-site checks on all four Bayer layouts.
+- Startup tries the tiled renderer first. On failure it tests three independent 8x8 passes with storage buffers and 64-row bands. A second failure keeps JPEG disabled. Logcat tag FRMLN records both outcomes.
+- Run `python tools/verify_gpu.py 0` with numpy and wgpu 0.33, changing the index for each adapter. All 60 comparisons passed across NVIDIA RTX 3050 Laptop and AMD Radeon on Vulkan and D3D12, plus Microsoft Basic Render Driver on D3D12. Tested 66x19 partial groups, four mosaics and radii 2 through 4. Anchor tolerance 1e-6, RGB tolerance one code value.
+- Passed ktlintCheck, detekt, lintDebug and all 50 JVM tests. Debug and instrumentation APKs built successfully. No Android device connected. On the affected phone verify startup mode, capture a JPEG + DNG pair and inspect neutral areas and strip boundaries. Desktop tests do not establish Android performance or driver compatibility.

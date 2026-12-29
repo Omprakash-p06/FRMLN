@@ -48,12 +48,16 @@ class RenderTest {
         check(store.ids().isEmpty())
     }
 
-    @Test fun strips() {
+    @Test fun strips() = checkStrips(false)
+
+    @Test fun portableStrips() = checkStrips(true)
+
+    private fun checkStrips(portable: Boolean) {
         val raw = File.createTempFile("synthetic", ".raw", context.cacheDir)
         val out = File.createTempFile("render", ".jpg", context.cacheDir)
         try {
             raw.writeBytes(ByteArray(128 * 130 * 2) { if (it % 2 == 0)180.toByte() else 0 })
-            BandedDevelopEngine(context).use { gpu ->
+            BandedDevelopEngine(context, portable).use { gpu ->
                 gpu.verify()
                 val p = FloatArray(50) + Directions.load(context, LookId.NEUT).data
                 listOf(9, 10, 11, 12, 13, 16, 17, 18, 22, 26, 28, 40, 41, 42, 43).forEach { p[it] = 1f }

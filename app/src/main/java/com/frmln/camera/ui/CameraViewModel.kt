@@ -19,6 +19,7 @@ import com.frmln.camera.gpu.BandedDevelopEngine
 import com.frmln.camera.gpu.GpuSelfTest
 import com.frmln.camera.gpu.GpuState
 import com.frmln.camera.gpu.WebGpuDispatcher
+import com.frmln.camera.gpu.selectRenderer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,7 +42,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val gpuSelfTest =
         GpuSelfTest(webGpuDispatcher.dispatcher) {
             checkNotNull(engine).verify()
-            GpuSelfTest.BackendProbeOutcome.Passed("RAW shader verified")
+            GpuSelfTest.BackendProbeOutcome.Passed(if (engine?.portable == true) "Portable RAW" else "Tiled RAW")
         }
 
     var bins by mutableStateOf(IntArray(256))
@@ -418,25 +419,31 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private fun runGpuSelfTest() {
         _uiState.update { it.copy(gpuState = GpuState.Testing) }
         viewModelScope.launch(webGpuDispatcher.dispatcher) {
-            val initStart = System.nanoTime()
-            engine =
-                runCatching { BandedDevelopEngine(getApplication<Application>()) }.getOrElse { problem ->
-                    android.util.Log.e("FRMLN", "GPU startup failed", problem)
-                    val detail = problem.message?.take(MAX_GPU_ERROR_LENGTH) ?: problem::class.java.simpleName
-                    _uiState.update { it.copy(gpuState = GpuState.Unavailable(detail)) }
-                    return@launch
-                }
-            android.util.Log.i("FRMLN", "GPU initialization ns=" + (System.nanoTime() - initStart))
-            val first = gpuSelfTest.run()
             val result =
-                if (!first.passed && first.detail.contains("budget")) {
-                    android.util.Log.w("FRMLN", "Cold GPU self-test retrying after warmup: ${first.detail}")
-                    gpuSelfTest.run()
-                } else {
-                    first
+                selectRenderer { portable ->
+                    val mode = if (portable) "portable" else "tiled"
+                    val candidate =
+                        runCatching { BandedDevelopEngine(getApplication<Application>(), portable) }
+                            .getOrElse { problem ->
+                                android.util.Log.e("FRMLN", "$mode setup failed", problem)
+                                return@selectRenderer GpuState.Unavailable(
+                                    "$mode setup: " + problem.javaClass.simpleName,
+                                )
+                            }
+                    engine = candidate
+                    val first = gpuSelfTest.run()
+                    val outcome = if (!first.passed && first.detail.contains("budget")) gpuSelfTest.run() else first
+                    android.util.Log.i("FRMLN", "$mode: $outcome")
+                    if (!outcome.passed) {
+                        engine = null
+                        candidate.close()
+                        GpuState.Unavailable("$mode " + outcome.detail.take(MAX_GPU_ERROR_LENGTH))
+                    } else {
+                        outcome.gpuState
+                    }
                 }
             android.util.Log.i("FRMLN", result.toString())
-            _uiState.update { it.copy(gpuState = result.gpuState) }
+            _uiState.update { it.copy(gpuState = result) }
         }
     }
 

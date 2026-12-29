@@ -58,8 +58,8 @@ android {
         applicationId = "com.frmln.camera"
         minSdk = 28 // Required by c2pa-android (API 28+) and androidx.webgpu (API 26+)
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.0.0-rc.3"
+        versionCode = 6
+        versionName = "1.0.0-rc.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a")

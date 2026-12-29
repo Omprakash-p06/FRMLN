@@ -1,6 +1,3 @@
-// The chroma residual RGB - Y*1 is in the plane orthogonal to l.
-// Filtering both coordinates with identical weights commutes with rotation.
-const luma=vec3f(0.288040238,0.711874097,0.000085665);
 var<workgroup> working:array<f32,1024>;
 var<workgroup> lines:array<vec2f,768>;
 
@@ -22,7 +19,6 @@ fn restore(i:u32,k:u32)->vec3f{
  return vec3f(rb.x,-dot(rb,luma.rb)/luma.g,rb.y)+src;
 }
 
-fn roll(v:f32,h:f32)->f32{return v*v/(max(h,0.25)+v);}
 fn spatial(lane:u32,i:u32,r:i32,restored:vec3f)->vec3f{
  var ab=vec2f(0);
  for(var y=-r;y<=r;y++){ab+=lines[u32(i32(lane)+64+y*16)];}

@@ -1,4 +1,4 @@
-// Band coordinates include a reflected two-row border uploaded by the host.
+// Band coordinates include a reflected ten-row border uploaded by the host.
 @group(0) @binding(0) var<storage,read> raw: array<u32>;
 @group(0) @binding(1) var<storage,read> p: array<f32>;
 @group(0) @binding(2) var<storage,read_write> pixels: array<u32>;
@@ -24,9 +24,6 @@ fn sensorAt(x0:i32,y:i32)->f32 {
            mix(gain(a.x,b.y,c),gain(b.x,b.y,c),f.x),f.y);
  return (v-p[4u+s])/(p[8]-p[4u+s])*g;
 }
-var<workgroup> tile: array<f32,1296>;
-
-fn sampleAt(x:i32,y:i32)->f32 {return tile[u32(y*36+x)];}
 
 fn develop(x:i32,y:i32,site:u32)->vec3f {
  let z=sampleAt(x,y);
