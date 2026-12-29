@@ -75,13 +75,21 @@ fun PlaceholderHudScreen(
     actions: HudActions,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier = modifier.fillMaxSize().background(FrmlnColors.DeepBlack)) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
-        ) {
+    BoxWithConstraints(
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(FrmlnColors.DeepBlack)
+                .navigationBarsPadding(),
+    ) {
+        // Compute one uniform modular block height so 2:3 live preview sits flush against the 4-row deck.
+        val unitWidth = maxWidth / DECK_TOTAL_UNITS
+        val twoThreeHeight = maxWidth * FramelineRatio.THREE_TWO.portraitHeightRatio
+        val deckUnitHeight =
+            ((maxHeight - twoThreeHeight) / DECK_TOTAL_ROWS)
+                .coerceIn(unitWidth * UNIT_CELL_MIN_HEIGHT_RATIO, unitWidth * UNIT_CELL_MAX_HEIGHT_RATIO)
+
+        Column(modifier = Modifier.fillMaxSize()) {
             BoxWithConstraints(
                 modifier =
                     Modifier
@@ -122,6 +130,7 @@ fun PlaceholderHudScreen(
             ControlDeck(
                 state = state,
                 actions = actions,
+                unitHeight = deckUnitHeight,
                 dimmed = state.settingsOpen,
             )
         }

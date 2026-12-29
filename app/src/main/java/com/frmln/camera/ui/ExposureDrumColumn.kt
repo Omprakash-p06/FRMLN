@@ -237,7 +237,8 @@ private fun SlidingDrumValues(
                         .height(slotHeight)
                         .graphicsLayer {
                             val rel = i - animatedIndex.value
-                            translationY = rel * slotHeightPx + if (abs(rel) < 0.5f) 4.dp.toPx() else 0f
+                            val centerBias = (1f - (abs(rel) * 2f).coerceIn(0f, 1f)) * 4.dp.toPx()
+                            translationY = rel * slotHeightPx + centerBias
                             val dist = abs(rel).coerceIn(0f, 2f)
                             alpha = (1f - dist * 0.42f).coerceIn(0.18f, 1f)
                             val s = 1f - dist * 0.08f
