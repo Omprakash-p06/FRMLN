@@ -1,6 +1,6 @@
 # Software Requirements Specification (SRS) — FRMLN (Frameline)
 
-**Document Version:** 1.2.0
+**Document Version:** 1.3.0
 **Application ID:** `com.frmln.camera`
 **Target Platform:** Android 9.0+ (`minSdk = 28`, `targetSdk = 35`, `compileSdk = 35`, ABI `arm64-v8a`)
 **Primary Stack:** Kotlin 2.1, Jetpack Compose, Android `Camera2` (`RAW_SENSOR` + `DngCreator`), Jetpack WebGPU (`androidx.webgpu:1.0.0-alpha06` / Dawn Vulkan), C2PA (`com.github.contentauth:c2pa-android:0.1.2`)
@@ -15,14 +15,14 @@ Modern Android smartphones route camera captures through opaque, vendor-specific
 ### 1.2 Product Vision
 **FRMLN (Frameline)** is a tactile, manual-first native Android still camera engineered to deliver **hardware-consistent, optically honest photography** across fragmented Android devices:
 - Every shutter press captures an unprocessed 16-bit 1-plane Bayer RAW sensor frame saved losslessly as an Adobe Digital Negative (`.dng`).
-- Every capture simultaneously develops a companion film-graded `.jpg` on-device through an original, deterministic **WebGPU compute pipeline** that normalizes sensor hardware differences into linear **ProPhoto RGB** before any creative look executes.
+- Paired capture develops a companion film-graded `.jpg` on-device through an original, deterministic **WebGPU compute pipeline** that normalizes sensor hardware differences into linear **ProPhoto RGB** before any creative look executes.
 - All controls live on a single-screen **machined modular Jetpack Compose HUD** with 1/3 EV horizontal vernier scrubbing, a 6-step frameline crop ladder (`4:3`, `7:6`, `1:1`, `3:2`, `16:9`, `2:1`), live preview looks, and synthesized mechanical audio/haptics.
 - The HUD extends into a tactile instrument: a RAW-Only (Skip GPU Grade) capture switch, direct horizontal viewfinder drag and edge-pull gestures, long-press remappable deck cards, one-tap shooting presets, smart variable-aperture assist, user-imported `.cube` 3D LUTs with an intensity mix control, optional live Focus Peaking and Highlight Zebras, and multi-frame AEB/intervalometer capture.
 - Both the application binary (`.apk`/`.aab`) and exported photos (C2PA Content Credentials) are cryptographically signed under FRMLN's own identity.
 
 ### 1.3 Scope & Boundaries
 - **In Scope:** Rear still photography (`RAW_SENSOR` + companion graded JPEG, plus RAW-Only `.dng`-only capture that bypasses WebGPU JPEG development), full manual/priority exposure control, tap-to-focus/metering, variable aperture with smart assist where hardware supports it, live GPU preview looks, 6-step aspect-ratio framelines, direct viewfinder gesture control (horizontal ratio drag + edge-pull quick settings and film roll), remappable modular deck cards and shooting presets, user `.cube` 3D LUT import/evaluation with intensity control, optional preview Focus Peaking and Highlight Zebras, AEB RAW bracketing and intervalometer capture, `MediaStore` + `FileProvider` film roll, APK/AAB release signing, and C2PA photo provenance signing.
-- **Out of Scope (v1.2):** Video recording, front-camera RAW capture, cloud photo sync, social sharing feeds, in-app purchases/subscriptions, multi-frame HDR exposure blending, pixel-shift/super-resolution, cloud LUT sync, background interval capture via foreground services.
+- **Out of Scope (v1.3):** Video recording, front-camera RAW capture, cloud photo sync, social sharing feeds, in-app purchases/subscriptions, multi-frame HDR exposure blending, pixel-shift/super-resolution, cloud LUT sync, background interval capture via foreground services.
 
 ### 1.4 Definitions
 | Term | Meaning |
@@ -33,7 +33,7 @@ Modern Android smartphones route camera captures through opaque, vendor-specific
 | **Single-flight** | At most one RAW capture request and one in-flight GPU develop job at any time; the shutter cannot enqueue a second frame until the first is handed off. |
 | **Spool** | A file in `context.cacheDir/capture/` holding a copied RAW frame after `Image.close()`, so no `Image` buffer stays open during post-processing. |
 | **Look** | One of the three original creative grades: `NEUT`, `CHRM`, `MONO`. |
-| **Band** | One horizontal strip of the RAW frame processed by the banded WebGPU pipeline, `bandRows = 64` output rows plus a fused per-side halo of `r + 2` raw rows (2 demosaic rows + spatial box radius `r = clamp(round(min(W,H)/512), 2, 4)`), i.e. at most 76 input rows for `bandRows = 64`. |
+| **Band** | Horizontal strip with 64 output rows by default. Read two extra rows per side for demosaic alone or `2 + 2r` for the complete pipeline (§9.6), up to 84 input rows. |
 | **RAW-Only** | Capture mode that writes only the 16-bit `.dng` (streamed, tag-patched, C2PA-signed) and skips the WebGPU spatial/grade/JPEG path entirely. |
 | **Seam Pill Strip** | Floating pill row between viewfinder and deck showing the active look, ratio label, and capture-format chip (`RAW+JPG` / `RAW-ONLY`). |
 | **Utility Slot** | One of seven assignable deck functions: `WB`, `GRID`, `PRESET`, `AP`, `HISTO`, `PEAK`, `ZEBRA`. |
@@ -77,16 +77,16 @@ Modern Android smartphones route camera captures through opaque, vendor-specific
        |
        +---> [Branch B: RawMetadataExtractor + ColorMatrixSolver]  (skipped when RAW-Only)
                 Extracts blackLevel[4], whiteLevel, preCorrectionActiveArray,
-                STATISTICS_LENS_SHADING_MAP, SENSOR_NEUTRAL_COLOR_POINT,
+                STATISTICS_LENS_SHADING_CORRECTION_MAP, SENSOR_NEUTRAL_COLOR_POINT,
                 SENSOR_COLOR_TRANSFORM1/2, SENSOR_CALIBRATION_TRANSFORM1/2,
                 SENSOR_FORWARD_MATRIX1/2, SENSOR_NOISE_PROFILE -> cameraToProPhoto (3x3)
                        |
                        v (Dedicated Single-Thread WebGPU Dispatcher)
-                [BandedDevelopEngine: Horizontal Strips (bandRows = 64, fused halo r+2 per side)]
+                [BandedDevelopEngine: 64 output rows, full halo 2+2r per side]
                   Pass 1 (develop.wgsl): Linear Normalization -> 4-Ch Bilinear Lens Shading
-                                          -> 5x5 Malvar-He-Cutler Demosaic -> WB -> cameraToProPhoto
+                                          -> 5x5 Malvar-He-Cutler -> neutral guard -> cameraToProPhoto
                   Pass 2 (spatial.wgsl): Guided Filter on log2 Luma (base/detail) + Noise-Profile Chroma Denoise
-                  Pass 3 (grade.wgsl)  : Exposure -> Percentile Filmic -> Base Look LUT -> ProPhoto->sRGB
+                  Pass 3 (grade.wgsl)  : Exposure -> ProPhoto to linear sRGB -> filmic look
                                           -> sRGB OETF -> optional User .cube LUT (tetrahedral, 4-fetch)
                                           -> intensity blend -> 8-bit + 256-bin Histogram
                        |
@@ -113,35 +113,18 @@ Modern Android smartphones route camera captures through opaque, vendor-specific
 To guarantee that every supported sensor produces matching color and tonality under the same FRMLN look, **Stages 1–5 must execute identically on every device before any creative look (`grade.wgsl`) runs**:
 
 ### Stage 1 — Linear Energy Normalization
-- **Camera2 Inputs:** `SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE`, `SENSOR_BLACK_LEVEL_PATTERN` (4 ints in row-major CFA order `[R, Gr, Gb, B]`), `SENSOR_DYNAMIC_BLACK_LEVEL` (per-row, when non-null and non-zero), `SENSOR_INFO_WHITE_LEVEL`.
-- **Bit-depth handling:** The RAW buffer is 16-bit little-endian; the sensor's actual white level is taken from `SENSOR_INFO_WHITE_LEVEL`. Only when that key is missing or non-positive, infer from `SENSOR_INFO_BITS_PER_PIXEL` / `SENSOR_INFO_MAX_ANALOG_SENSITIVITY`-independent defaults: `<= 10 bit -> 1023`, `<= 12 bit -> 4095`, `<= 14 bit -> 16383`, otherwise `65535`.
-- **Black level selection:** For row `y`, use `SENSOR_DYNAMIC_BLACK_LEVEL[y]` when the array is present and has a non-zero entry for the row; otherwise use the static `SENSOR_BLACK_LEVEL_PATTERN[c]`. A null pattern falls back to `0`.
-- **Math:** For each 16-bit raw pixel sample $p(x, y)$ at CFA channel $c \in \{0, 1, 2, 3\}$ (2×2 position index `(y & 1) * 2 + (x & 1)`), with denominator guard `max(W - B_c, 1)`:
-  $$x_{\text{lin}}(x, y) = \operatorname{clamp}\left(\frac{p(x, y) - B_c}{W - B_c},\ 0.0,\ 1.0\right)$$
-- **Invariant:** Aligns all 10-bit, 12-bit, and 14-bit sensors onto a physically linear $[0.0, 1.0]$ photon-energy scale. Pixels at or below $B_c$ clamp to exactly `0.0`; pixels at or above $W$ clamp to `1.0` and are counted in the highlight-clipping statistic used by the tone anchor. Canonical formulation and buffer alignment are in §9.1.
+Use the matching still result for both dynamic levels, falling back independently to static calibration. Subtract black by mosaic position and retain signed samples through spatial restoration (§9.1).
 
 ### Stage 2 — Per-CFA-Channel Lens Shading Correction
-- **Camera2 Inputs:** `CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE = STATISTICS_LENS_SHADING_MAP_MODE_ON` on the preview, precapture, and RAW still requests -> `CaptureResult.STATISTICS_LENS_SHADING_MAP` (`LensShadingMap`, 4 channels `[R, Ge, Go, B]`, dimensions $G_w \times G_h$ from `getColumnCount()` / `getRowCount()`).
-- **Math:** Normalize pixel coordinates over the **capture result's** `SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE` (not the post-correction active array) to $(u, v) \in [0, 1]^2$:
-  $$u = \frac{x - \text{active.left}}{W_{pre} - 1},\quad v = \frac{y - \text{active.top}}{H_{pre} - 1}$$
-  Sample each channel's gain grid bilinearly with edge clamp:
-  $$gx = \operatorname{clamp}(u \cdot (G_w - 1),\ 0,\ G_w - 1),\quad gy = \operatorname{clamp}(v \cdot (G_h - 1),\ 0,\ G_h - 1)$$
-  and compute $x_{\text{flat}}(x, y) = x_{\text{lin}}(x, y) \cdot g_c(u, v)$ before demosaicing, where `c` follows the sensor CFA channel for that 2×2 position (`R` -> channel 0, green on even rows / `Ge` -> channel 1, green on odd rows / `Go` -> channel 2, `B` -> channel 3). Gains already represent multiplicative correction factors supplied by the lens-shading calibration; never invert them. Exact bilinear weights and channel selection are in §9.2.
-- **Fallback:** If a device omits `STATISTICS_LENS_SHADING_MAP`, or any sampled gain is non-finite or $\le 0$, substitute a $1 \times 1$ identity gain map `[1.0, 1.0, 1.0, 1.0]` and emit a capability diagnostic (shown as a non-blocking info chip in About/Diagnostics).
+- **Camera2 Inputs:** `CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE = STATISTICS_LENS_SHADING_MAP_MODE_ON` on the preview, precapture, and RAW still requests -> `CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP` (`LensShadingMap`, 4 channels `[R, Ge, Go, B]`, dimensions $G_w \times G_h$ from `getColumnCount()` / `getRowCount()`).
+Map full sensor positions to the shading grid independently of the selected frameline. Bilinearly multiply before demosaic. Use identity with a diagnostic for missing or invalid data (§9.2).
 
 ### Stage 3 — Deterministic Bayer Demosaicing
 - **Camera2 Inputs:** `SENSOR_INFO_COLOR_FILTER_ARRANGEMENT` (`RGGB = 0`, `GRBG = 1`, `GBRG = 2`, `BGGR = 3`).
-- **Algorithm:** 5×5 edge-aware Malvar-He-Cutler linear demosaic in `develop.wgsl`, requiring a 2-row top/bottom overlap halo on each horizontal strip so strip seams are mathematically impossible. The 2×2 channel map `(y & 1) * 2 + (x & 1)` is resolved at runtime from the CFA arrangement; if the key is missing, fall back to `RGGB` and log a diagnostic. Exact `/16` kernels, `alpha = 1/2`, `beta = 5/8`, `gamma = 3/4`, runtime kernel selection, and border clamping are normative in §9.3.
-- **Green positions:** The two green sites (`Gr`, `Gb`) are treated as the same green channel with independent shading/black calibration up to this point; the demosaic kernel outputs linear `RGB` at full output resolution (each 2×2 cell becomes 4 RGB texels). Output values are not clipped above `1.0` (highlight headroom is retained in float32/float16); negative missing-channel ring values clamp to `0.0` immediately after the 5×5 convolution.
+Use the four exact kernels in §9.3. The two green sites retain their own levels and shading until interpolation. Preserve signed RGB and headroom. Unsupported or unknown layouts disable development.
 
 ### Stage 4 — White-Balance Neutralization
-- **Camera2 Inputs:** `CaptureResult.SENSOR_NEUTRAL_COLOR_POINT` (3 `Rational` values $[r_n, g_n, b_n]$ = sensor response of a neutral subject normalized to the green channel).
-- **Math:** Validate all three values are finite and $> 0$; compute:
-  $$w = \left[\frac{g_n}{r_n},\ 1.0,\ \frac{g_n}{b_n}\right]$$
-  and multiply demosaiced sensor RGB by $w$ before color-space projection.
-- **Fallback:** When `SENSOR_NEUTRAL_COLOR_POINT` is absent or invalid, read `CaptureResult.COLOR_CORRECTION_GAINS` (`RggbChannelVector`) and normalize it to green:
-  $$w = \left[\frac{\text{red}}{\text{green}},\ 1.0,\ \frac{\text{blue}}{\text{green}}\right]$$
-  If neither exists, use `[1.0, 1.0, 1.0]` and log a diagnostic.
+Read the positive camera neutral from the still result, or reconstruct it from reciprocal gains. Normalize once in camera space. The selected §9.4 transform already includes white balance.
 
 ### Stage 5 — Dual-Illuminant Calibration to Linear ProPhoto RGB (`cameraToProPhoto`)
 - **Camera2 Inputs:** `SENSOR_COLOR_TRANSFORM1/2`, `SENSOR_CALIBRATION_TRANSFORM1/2` (both 3×3 row-major), the reference-illuminant keys `REFERENCE_ILLUMINANT1/2` (each queried with the `SENSOR_` prefix), and optional `SENSOR_FORWARD_MATRIX1/2`.
@@ -165,22 +148,10 @@ To guarantee that every supported sensor produces matching color and tonality un
   | 22 | D65 | 6500 |
   | 23 | D75 | 7500 |
 
-- **Algorithm (`ColorMatrixSolver.kt`):**
-  1. **Scene CCT estimate:** From the neutral color point $[r_n, g_n, b_n]$ (or `COLOR_CORRECTION_GAINS`), derive the scene illuminant chromaticity using McCamy's cubic approximation: $n = (x - 0.3320)/(y - 0.1858)$, $CCT = -449 n^3 + 3525 n^2 - 6823.3 n + 5520.33$, with $(x, y)$ computed from the sensor white point after a D65-normalized sensor-to-XY conversion; clamp the result to the range spanned by the two reference illuminants `[T_min, T_max]`.
-  2. **Inverse-CCT blend weight `g`:** With scene CCT `T` clamped to the range spanned by the two reference illuminants and `T_1`, `T_2` the reference CCTs for illuminant 1 and illuminant 2:
-     $$g = \operatorname{clamp}\left(\frac{1/T - 1/T_2}{1/T_1 - 1/T_2},\ 0,\ 1\right)$$
-     `g = 1` selects illuminant 1 and `g = 0` selects illuminant 2; single-illuminant devices (`T_1 == T_2`) use `g = 1`. This is the reciprocal-temperature (mired) weight `g = (m - m_2) / (m_1 - m_2)` with `m = 10^6 / T`, `m_i = 10^6 / T_i`.
-  3. **Matrix interpolation:** Linear element-wise interpolation $M(g) = (1 - g)\,M_2 + g\,M_1$ for $CM(g)$ and $CC(g)$ (and $FM(g)$ when forward matrices exist). If only one of the calibration/color transform pairs exists, use it for both illuminants. If `SENSOR_FORWARD_MATRIX1/2` is present, treat `FM(g)` as the camera-to-XYZ (D50) transform, applying `CC(g)` only when the device's calibration transform is not identity.
-  4. **Camera-to-XYZ(D50):** Preferred chain: $XYZ_{D50} = FM(g) \cdot CC(g) \cdot RGB_{wb}$, where $RGB_{wb} = \operatorname{diag}(w) \cdot RGB_{sensor}$ is the Stage 4 white-balanced sensor RGB. Fallback when no forward matrix exists: $XYZ_{ref} = CC(g) \cdot CM(g) \cdot RGB_{wb}$, then apply the Bradford chromatic adaptation matrix from the scene illuminant white point to D50. Final fallback when all sensor matrices are missing: use the documented default linear sRGB/D65-primaries-to-XYZ(D50) chain and mark the capture metadata `uncalibrated`. Exact Bradford matrices and white-points are in §9.4.
-  5. **ProPhoto projection:** Invert $XYZ \to Camera$ to obtain `Camera_to_XYZ_D50`, then multiply by the fixed D50 XYZ-to-linear-ProPhoto matrix:
-     $$\begin{bmatrix} 1.3459433 & -0.2556075 & -0.0511118 \\ -0.5445989 & 1.5081673 & 0.0205351 \\ 0 & 0 & 1.2118128 \end{bmatrix}$$
-     storing the resulting 3×3 row-major `cameraToProPhoto = M_XYZ_D50_to_ProPhoto * Camera_to_XYZ_D50` uniform (float32) and the Stage 4 multipliers `wb = [w_r, 1.0, w_b]` in the GPU parameter block. `develop.wgsl` outputs `RGB_prophoto = cameraToProPhoto * (wb * RGB_demosaiced)`.
-- **Invariant:** White-balance normalization gives `diag(w) * cameraWhite = (1, 1, 1)` (where `cameraWhite = [1/w_r, 1, 1/w_b]` is the raw neutral response normalized to green), and a full-scale neutral scene gray maps to linear ProPhoto `(1.0, 1.0, 1.0)` within $\pm 10^{-4}$ across all illuminants. Unit test `ColorMatrixSolverTest` verifies this for synthetic Standard A (2856K) and D65 (6500K) sensors and for every CCT in `[2856K, 6500K]` sampled at 100K steps.
+Use the reciprocal-temperature solver and mutually exclusive branches in §9.4. A neutral of amplitude `L` must reproduce `L` in all three linear working channels up to unit white. Preserve the original calibration tags independently of display processing.
 
 ### Stage 6 — Device-Adaptive Noise, Edge-Preserving Base/Detail & Tone Anchoring
-- **Noise Scaling:** Extract `CaptureResult.SENSOR_NOISE_PROFILE` (`Pair<Double, Double>[]` where each pair is `(S, O)` per channel for the standard model $\sigma^2(x) = S \cdot x + O$ on signal $x$). Normalize each channel pair by $(W - B_c)^2$ into normalized linear units (`S_c'`, `O_c'`) and pass `noiseS[3]`, `noiseO[3]` into `spatial.wgsl`; the noise-scaled edge-weighted smoothing runs strictly on opponent chroma channels `(C1, C2)` while luminance `Y` is passed through untouched (no luma smoothing; grain preserved). High-ISO chroma blend strength scales with $\sqrt{S \cdot Y + O}$ (§9.5).
-- **Guided Base/Detail Split:** `spatial.wgsl` runs a self-guided edge-preserving filter on log-luminance $I = \log_2(Y + 10^{-4})$ using separable horizontal/vertical box blurs, producing base layer $q_i$ and detail layer $d_i = I_i - q_i$ (§9.6). Clarity scales the detail layer; percentile-anchored highlight roll-off and shadow recovery act on the base layer with anchors $P_{0.05}$ (black floor), $P_{0.50}$ (mid-gray anchor), and $P_{0.995}$ (highlight roll-off start). Clamp $P_{0.995}$ into $[0.5, 1.0]$. If fewer than 1000 valid pixels are sampled, use defaults `(0.0, 0.18, 0.9)`. Because spatial filtering exceeds the 2-row demosaic halo, each band's raw input includes a fused per-side halo of `r + 2` rows (§9.6).
-- **Tone Anchoring:** The filmic curve shoulder in `grade.wgsl` begins at the anchored `P0.995` so lower-dynamic-range sensors roll off highlights smoothly instead of hard-clipping; grade-stage exposure push and percentile filmic mapping are defined in §9.7.
+Use the normalized shot/read model to filter chroma only (§9.5). Compute frame-wide anchors once, apply the guided base/detail adjustments once (§9.6), then apply the selected display curve and optional encoded user transform (§9.7).
 
 ### 3.1 Per-Capture Metadata Contract (`RawCaptureMetadata`)
 `RawMetadataExtractor.kt` packs the following immutable record from `CameraCharacteristics` + `TotalCaptureResult`; it is the single input object for `DngWriter`, `ColorMatrixSolver`, and `BandedDevelopEngine`:
@@ -189,18 +160,18 @@ To guarantee that every supported sensor produces matching color and tonality un
 |---|---|---|
 | `rawWidth`, `rawHeight` | RAW `Image.getWidth()/getHeight()` | required, abort capture if 0 |
 | `preCorrectionRect` | `SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE` | `SENSOR_INFO_ACTIVE_ARRAY_SIZE` -> full image |
-| `cfaArrangement` | `SENSOR_INFO_COLOR_FILTER_ARRANGEMENT` | `RGGB` (`0`) + diagnostic |
-| `bitsPerPixel` | `SENSOR_INFO_BITS_PER_PIXEL` | derived from white level |
-| `whiteLevel` | `SENSOR_INFO_WHITE_LEVEL` | `1023/4095/16383/65535` by bit depth |
-| `blackLevel[4]` | `SENSOR_BLACK_LEVEL_PATTERN` / `SENSOR_DYNAMIC_BLACK_LEVEL` | `0` |
-| `lensShadingMap` + dimensions | `STATISTICS_LENS_SHADING_MAP` (`LENS_SHADING_MAP_MODE_ON`) | 1×1 identity + diagnostic |
-| `neutralColorPoint[3]` | `SENSOR_NEUTRAL_COLOR_POINT` | `COLOR_CORRECTION_GAINS` normalized to green -> `[1,1,1]` |
-| `cameraWhite[3]` | `[1/w_r, 1/w_g, 1/w_b]` inverse of stage-4 multipliers | `[1,1,1]` |
+| `cfaArrangement` | `SENSOR_INFO_COLOR_FILTER_ARRANGEMENT` | unknown → DNG only |
+| `bitsPerPixel` | 16-bit container | effective precision is separate from container width |
+| `whiteLevel` | `SENSOR_DYNAMIC_WHITE_LEVEL` | `SENSOR_INFO_WHITE_LEVEL` |
+| `blackLevel[4]` | `SENSOR_DYNAMIC_BLACK_LEVEL` | `SENSOR_BLACK_LEVEL_PATTERN` by site |
+| `lensShadingMap` + dimensions | `STATISTICS_LENS_SHADING_CORRECTION_MAP` | 1×1 identity + diagnostic |
+| `neutralColorPoint[3]` | `SENSOR_NEUTRAL_COLOR_POINT` | reciprocal gains → unit vector |
+| `cameraWhite[3]` | neutral divided by its maximum | unit vector + diagnostic |
 | `referenceIlluminant1/2` | `REFERENCE_ILLUMINANT1/2` (queried with the `SENSOR_` prefix) | D65 (1) / Standard A (2) |
 | `colorTransform1/2` | `SENSOR_COLOR_TRANSFORM1/2` | sRGB-derived default + `uncalibrated` flag |
 | `calibrationTransform1/2` | `SENSOR_CALIBRATION_TRANSFORM1/2` | identity |
 | `forwardMatrix1/2` | `SENSOR_FORWARD_MATRIX1/2` | null (fallback chain in Stage 5) |
-| `noiseProfileS[3]`, `noiseProfileO[3]` | `SENSOR_NOISE_PROFILE` | `S = 0.0001`, `O = 0.00001` |
+| `noiseProfileS[4]`, `noiseProfileO[4]` | `SENSOR_NOISE_PROFILE` | `S = 0.0001`, `O = 0.00001` |
 | `sensorOrientation` | `SENSOR_ORIENTATION` degrees (0/90/180/270) | `0` |
 | `exposureTimeNs`, `sensitivityIso`, `aperture`, `focalLengthMm`, `focusDistanceDiopters`, `evCompensation` | `SENSOR_EXPOSURE_TIME`, `SENSOR_SENSITIVITY`, `LENS_APERTURE` (result), `LENS_FOCAL_LENGTH`, `LENS_FOCUS_DISTANCE`, `CONTROL_AE_EXPOSURE_COMPENSATION` | omitted from EXIF if null |
 | `postRawSensitivityBoost` | `CONTROL_POST_RAW_SENSITIVITY_BOOST` | `100` |
@@ -213,15 +184,15 @@ To guarantee that every supported sensor produces matching color and tonality un
 | ID | Requirement | Detailed Behavior & Acceptance Criteria |
 |---|---|---|
 | **FR-01** | **Unprocessed 16-Bit RAW Capture** | Validates 1-plane `ImageFormat.RAW_SENSOR` buffer (`planeCount == 1`, `rowStride >= width * 2`, `pixelStride == 2`, 16-bit little-endian, sufficient buffer size); streams `.dng` via `DngCreator.writeInputStream(...)` with explicit `setOrientation(...)`, optional coarse location, and patched DNG tags (`ColorMatrix1/2` 50721/50722, `CameraCalibration1/2` 50723/50724, `ForwardMatrix1/2` 50964/50965, `AsShotNeutral` 50728, `DefaultCropOrigin/Size` 50719/50720). Saved `.dng` opens cleanly in Darktable and Adobe Lightroom with accurate colors and orientation; full active-array pixel data is always retained. |
-| **FR-02** | **Manual & Priority Exposure Control** | Supports `P` (Auto), `S` (Shutter Priority), and `M` (Manual) modes. Shutter speed, ISO, and EV compensation adjust in exact 1/3 EV steps clamped to `CameraCapabilityProbe` bounds (`SENSOR_INFO_EXPOSURE_TIME_RANGE`, `SENSOR_INFO_SENSITIVITY_RANGE`, `CONTROL_AE_COMPENSATION_RANGE` / `CONTROL_AE_COMPENSATION_STEP`). Manual exposure sets `CONTROL_AE_MODE = OFF` with `SENSOR_EXPOSURE_TIME = SENSOR_FRAME_DURATION` and `SENSOR_SENSITIVITY`. Double-tapping any parameter resets it to Auto (`0.0` for EV). |
+| **FR-02** | **Manual & Priority Exposure Control** | Supports `P` (Auto), `S` (Shutter Priority), and `M` (Manual) modes. Shutter speed, ISO, and EV compensation adjust in exact 1/3 EV steps clamped to `CameraCapabilityProbe` bounds (`SENSOR_INFO_EXPOSURE_TIME_RANGE`, `SENSOR_INFO_SENSITIVITY_RANGE`, `CONTROL_AE_COMPENSATION_RANGE` / `CONTROL_AE_COMPENSATION_STEP`). Manual exposure sets `CONTROL_AE_MODE = OFF` with `SENSOR_FRAME_DURATION` at least as long as `SENSOR_EXPOSURE_TIME` and the stream minimum, and `SENSOR_SENSITIVITY`. Double-tapping any parameter resets it to Auto (`0.0` for EV). |
 | **FR-03** | **Focus, Metering & Variable Aperture** | Supports tap-to-focus/metering (`CONTROL_AF_REGIONS` / `CONTROL_AE_REGIONS` mapped to sensor coordinates, weight 1000 on the metering rectangle and 0 elsewhere, minimum rectangle size `min(W, H) / 20`), calibrated Manual Focus (`LENS_FOCUS_DISTANCE` in diopters when `LENS_INFO_FOCUS_DISTANCE_CALIBRATION` is available; normalized fallback otherwise), and `LENS_APERTURE` selection with `CONTROL_AE_MODE = OFF` when `LENS_INFO_AVAILABLE_APERTURES` has > 1 stop. |
-| **FR-04** | **Banded WebGPU RAW Development** | Develops every RAW capture into a companion `.jpg` via `androidx.webgpu` (`develop.wgsl` -> `spatial.wgsl` -> `grade.wgsl`) in horizontal strips (`bandRows = 64` + 2-row halo) without dropping viewfinder frames or exceeding memory budgets. Peak GPU transient memory stays `< 64 MB`; a failed GPU self-test or device-lost event degrades to DNG-only capture. |
+| **FR-04** | **Banded WebGPU RAW Development** | Develops each paired RAW capture into a companion `.jpg` via `androidx.webgpu` (`develop.wgsl` -> `spatial.wgsl` -> `grade.wgsl`) in horizontal strips (`bandRows = 64`, halos per §9.6) without dropping viewfinder frames or exceeding memory budgets. Peak GPU transient memory stays `< 64 MB`; a failed GPU self-test or device-lost event degrades to DNG-only capture. |
 | **FR-05** | **Live Preview Look** | Applies the active look (`NEUT`, `CHRM`, `MONO`) in real time to the 60 fps viewfinder preview so framing and tonal contrast match the developed JPEG. Preview look path runs at display resolution (long edge capped at 1080 px) with a downsampled preview LUT; preview frames are dropped rather than queued while a full-resolution develop job is active. |
 | **FR-06** | **6-Step Frameline Ratio Ladder** | Supports stepping up/down through `4:3`, `7:6`, `1:1`, `3:2`, `16:9`, and `2:1`. Viewfinder renders illuminated corner framelines + outer matte; developed JPEG crops cleanly to the selected ratio with even-pixel origin/dimensions while the `.dng` preserves the full 4:3 sensor frame and records the ratio only as a non-destructive default-crop hint. |
 | **FR-07** | **Hardware Shutter, Audio & Haptics** | Volume Down/Up (`KEYCODE_VOLUME_DOWN = 25`, `KEYCODE_VOLUME_UP = 24`, plus `KEYCODE_CAMERA = 27` when present) trigger capture via `MainActivity.onKeyDown` without modifying media volume; key repeat (`repeatCount > 0`) is ignored and the event is consumed through `onKeyUp`. Shutter release, module toggles, 1/3 EV vernier ticks, and all 6 frameline ratio transitions emit distinct original synthesized mechanical sounds (`SoundPool`) and haptic detents. |
-| **FR-08** | **64 KB EXIF APP1 Guard & Film Roll** | Serializes unsigned rational EXIF metadata safely without exceeding the 64 KB JPEG APP1 segment limit (payload cap 65,533 bytes including the 2-byte length field); optional EXIF fields are dropped in priority order when the cap is reached. Film-roll gallery displays paired `.dng`/`.jpg` badges, exposure EXIF strip, C2PA badge, and shares untouched file bytes via `FileProvider`. |
+| **FR-08** | **64 KB EXIF APP1 Guard & Film Roll** | Serializes unsigned rational EXIF metadata safely without exceeding the 64 KB JPEG APP1 segment limit (payload cap 65,533 bytes including the Exif identifier and excluding the 2-byte length field); optional EXIF fields are dropped in priority order when the cap is reached. Film-roll gallery displays paired `.dng`/`.jpg` badges, exposure EXIF strip, C2PA badge, and shares untouched file bytes via `FileProvider`. |
 | **FR-09** | **Dual Signing (APK + C2PA Photos)** | Release builds sign with our PKCS12 keystore (`_keys/frmln-release.jks`). Exported JPEGs/DNGs embed ES256 C2PA `c2pa.created` manifests via `c2pa-android` (`claim_generator = "FRMLN/<versionName>"`) with honest UI badges (`StrongBox Local`, `KeyStore Local`, `C2PA Verified`, `Unsigned`). |
-| **FR-10** | **OEM Capability & Driver Fallback** | Probes hardware capabilities at startup and gracefully degrades missing features (`RAW_SENSOR`, `STATISTICS_LENS_SHADING_MAP`, manual focus, variable aperture, StrongBox). Runs a deterministic synthetic Bayer `GpuSelfTest` on startup (< 250 ms); falls back cleanly to DNG-only capture if Vulkan/Dawn fails or the GPU device is lost. |
+| **FR-10** | **OEM Capability & Driver Fallback** | Probes hardware capabilities at startup and gracefully degrades missing features (`RAW_SENSOR`, `STATISTICS_LENS_SHADING_CORRECTION_MAP`, manual focus, variable aperture, StrongBox). Runs a deterministic synthetic Bayer `GpuSelfTest` on startup (< 250 ms); falls back cleanly to DNG-only capture if Vulkan/Dawn fails or the GPU device is lost. |
 | **FR-11** | **RAW-Only (Skip GPU Grade) Toggle (Phase 1)** | Seam-pill capture-format chip and Quick Settings switch toggle `RAW+JPG` ↔ `RAW-ONLY` (persisted). In RAW-Only, shutter executes the identical precapture, RAW handoff, spool, `DngCreator` streaming, tag patch, DNG C2PA signing, and `MediaStore` publish path, but never enqueues a WebGPU develop/JPEG job. Toggle changes apply to subsequent captures only; in-flight jobs finish normally. (§10.1) |
 | **FR-12** | **Direct Viewfinder Gestures (Phase 1/2)** | Horizontal drag across the viewfinder steps the 6 frameline ratios in `48dp` detents (left drag = forward `4:3 -> ... -> 2:1`, wraps; right drag = reverse) without breaking tap-to-focus/metering. Edge pulls starting within `24dp` of the viewfinder viewport's left edge open the Film Roll (Phase 2) and starting within `24dp` of the right edge open the Quick Settings drawer (Phase 1). (§10.2) |
 | **FR-13** | **Remappable Modular Deck Cards & Shooting Presets (Phase 2)** | Long-pressing (`500ms`) a modular deck card opens a remap sheet assigning its native function or one of the 7 utility slots (`WB`, `GRID`, `PRESET`, `AP`, `HISTO`, `PEAK`, `ZEBRA`); assignments are unique (swap on conflict), persisted, and resettable to defaults. The Presets sheet offers user-selectable built-in shooting presets (including Slow Shutter motion setups) that atomically apply coordinated Shutter/ISO/Look/Ratio/mode bundles in one tap, clamped to hardware capabilities. (§10.3) |
@@ -235,7 +206,7 @@ All request builders live in `CameraRequestBuilder.kt`; every request updates th
 
 | Request | Template / Trigger | Required Keys | Optional / Capability-Gated Keys |
 |---|---|---|---|
-| **Preview repeating** | `TEMPLATE_PREVIEW`, `setRepeatingRequest` | `CONTROL_MODE = AUTO`; `CONTROL_AE_MODE = ON` (auto) or `OFF` with `SENSOR_EXPOSURE_TIME`, `SENSOR_FRAME_DURATION` (equal), `SENSOR_SENSITIVITY`; AF mode: `CONTINUOUS_PICTURE` (auto), `AUTO` (tap-AF), or `OFF` + `LENS_FOCUS_DISTANCE` (manual `MF`); `CONTROL_AE_EXPOSURE_COMPENSATION`; `CONTROL_AE_REGIONS` / `CONTROL_AF_REGIONS`; `STATISTICS_LENS_SHADING_MAP_MODE = ON`. | `EDGE_MODE = OFF`, `COLOR_CORRECTION_ABERRATION_MODE = OFF`, `CONTROL_VIDEO_STABILIZATION_MODE = OFF`; `CONTROL_ZOOM_RATIO` on API 30+ else `SCALER_CROP_REGION`; `LENS_APERTURE` when variable; `LENS_OPTICAL_STABILIZATION_MODE = ON` when `LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION` contains `ON`. |
+| **Preview repeating** | `TEMPLATE_PREVIEW`, `setRepeatingRequest` | `CONTROL_MODE = AUTO`; `CONTROL_AE_MODE = ON` (auto) or `OFF` with `SENSOR_EXPOSURE_TIME`, `SENSOR_FRAME_DURATION` (respect stream and exposure minima), `SENSOR_SENSITIVITY`; AF mode: `CONTINUOUS_PICTURE` (auto), `AUTO` (tap-AF), or `OFF` + `LENS_FOCUS_DISTANCE` (manual `MF`); `CONTROL_AE_EXPOSURE_COMPENSATION`; `CONTROL_AE_REGIONS` / `CONTROL_AF_REGIONS`; `STATISTICS_LENS_SHADING_MAP_MODE = ON`. | `EDGE_MODE = OFF`, `COLOR_CORRECTION_ABERRATION_MODE = OFF`, `CONTROL_VIDEO_STABILIZATION_MODE = OFF`; `CONTROL_ZOOM_RATIO` on API 30+ else `SCALER_CROP_REGION`; `LENS_APERTURE` when variable; `LENS_OPTICAL_STABILIZATION_MODE = ON` when `LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION` contains `ON`. |
 | **Tap AF/Meter** | One-shot `CONTROL_AF_TRIGGER = START` request, then repeating | Rebuild `CONTROL_AF_REGIONS` and `CONTROL_AE_REGIONS` around tap point (clamped to active array, min size `min(W,H)/20`), `CONTROL_AF_MODE = AUTO`, expose trigger with `CONTROL_AF_TRIGGER = START` (and `IDLE` in subsequent repeats); on completion/cancel send `CONTROL_AF_TRIGGER = CANCEL` and restore `CONTINUOUS_PICTURE`. | AE region updates immediately; AF returns to center after reticle fade (`CONTROL_AF_TRIGGER = IDLE` + reset regions to full active array). |
 | **Precapture** | Repeating request mutation | If AE mode is not `OFF`: `CONTROL_AE_PRECAPTURE_TRIGGER = START`; if AF mode is not `OFF`: `CONTROL_AF_TRIGGER = START`. Wait for `AE_PRECAPTURE_IDLE` and AF settled (`FOCUSED` / `NOT_FOCUSED` / `FAILED`) or the **1500 ms** deadline. Then cancel triggers (`CANCEL`) before the still request. | When AE is `OFF` (manual exposure), skip AE precapture and only run AF precapture if AF is active. |
 | **Still capture** | `TEMPLATE_STILL_CAPTURE`, `capture()` with `ImageReader` RAW surface | All preview keys copied (zoom, regions, AE/AF modes, manual exposure/ISO, aperture); `STATISTICS_LENS_SHADING_MAP_MODE = ON`; `CONTROL_AE_PRECAPTURE_TRIGGER = IDLE`; `CONTROL_AF_TRIGGER = IDLE`; `HOT_PIXEL_MODE = OFF`; `STATISTICS_HOT_PIXEL_MAP_MODE = true` when `STATISTICS_INFO_AVAILABLE_HOT_PIXEL_MAP_MODES` contains `true`; `CONTROL_POST_RAW_SENSITIVITY_BOOST = 100` (or nearest supported value). | `CONTROL_AE_PRECAPTURE_IDLE` on restore; RAW request must never include a JPEG surface to keep single-image handoff deterministic. |
@@ -257,10 +228,10 @@ States: `IDLE -> PRECAPTURING -> CAPTURING -> HANDOFF -> PROCESSING -> (IDLE | E
 - Set `setOrientation(sensorToExifOrientation)` where `0° -> 1`, `90° -> 6`, `180° -> 3`, `270° -> 8` (using `SENSOR_ORIENTATION` relative to portrait-locked display).
 - Call `setLocation(...)` only when the user opted into coarse location and a fresh cached fix exists.
 - **Tag patch:** After `DngCreator` closes, open the temp DNG with a TIFF/IFD reader-writer (`DngTagPatcher.kt`) and patch/insert at IFD0:
-  - `ColorMatrix1` (50721), `ColorMatrix2` (50722) — rational 3×3 derived by `ColorMatrixSolver` (sensor RGB -> XYZ reference illuminant). If `SENSOR_FORWARD_MATRIX1/2` is present, keep `DngCreator`-written forward matrices and patch `ForwardMatrix1` (50964) / `ForwardMatrix2` (50965) only when the solver's values are finite and non-singular.
+  - `ColorMatrix1/2` (50721/50722) map XYZ to reference sensor coordinates. Preserve valid profile tags including `ForwardMatrix1/2` (50964/50965). Fill missing entries only from original matching endpoint metadata, never with interpolated or display-normalized values.
   - `CameraCalibration1` (50723), `CameraCalibration2` (50724) — calibration transforms when present.
-  - `AsShotNeutral` (50728) — rational 3-vector of the raw neutral response, normalized to green: `[r_n/g_n, 1.0, b_n/g_n]`; when the neutral point is missing, use the reciprocal of the white-balance multipliers (`1/w = [1/w_r, 1.0, 1/w_b]`, which equals the Stage 4 `cameraWhite`).
-  - `DefaultCropOrigin` (50719), `DefaultCropSize` (50720) — set to the active frameline crop in *raw sensor coordinates* as a non-destructive default render hint. Full active-array data remains in the raw strip so any DNG reader can reset to the full 4:3 frame.
+  - `AsShotNeutral` (50728) — positive rational camera response, preserving the original ratios. If missing, derive from reciprocal gains per §9.4. Keep the rendering scale and creative adjustments out of the DNG.
+  - `DefaultCropOrigin` (50719) is relative to the top-left of DNG `ActiveArea`. Write `DefaultCropSize` (50720) in the same unrotated coordinate system with even Bayer alignment. Preserve full RAW data.
 - **Atomicity:** Patch a temp copy, verify the IFD parses and all patched tags read back, then move over the spool name; publish to `MediaStore` only after success. If patching throws, publish the unpatched `DngCreator` output (valid DNG) and log `uncalibrated = true`.
 - **Naming:** `FRMLN_yyMMdd_HHmmss.dng` and `FRMLN_yyMMdd_HHmmss.jpg` share the same stem; collision suffix `_01`, `_02` appended consistently to both files.
 
@@ -268,7 +239,7 @@ States: `IDLE -> PRECAPTURING -> CAPTURING -> HANDOFF -> PROCESSING -> (IDLE | E
 - JPEG structure: SOI (`FFD8`), APP1 EXIF (`FFE1`), optional APP11 JUMBF C2PA manifest (preserved byte-for-byte), DQT, SOF0, DHT, SOS, scan data, EOI.
 - **Limit:** APP1 length field is 2 bytes and includes itself, so the maximum EXIF payload is **65,533 bytes** (`payload + 2 <= 65535`). The encoder rejects any segment where `payload.size + 2 > 65535` with `IllegalArgumentException("APP1 segment exceeds 64 KB")`; the guard is enforced inside `ExifApp1Guard.encodeTiff()`, not only at call sites.
 - **Overflow policy:** If the serialized TIFF/EXIF payload exceeds 65,533 bytes, drop optional fields in this order until it fits: (1) embedded EXIF thumbnail, (2) `MakerNote`, (3) `UserComment` / `ImageDescription`, (4) GPS block, (5) non-essential descriptive tags (`Artist`, `Copyright`). Mandatory tag set is never dropped: `Orientation`, `Make`, `Model`, `Software`, `DateTimeOriginal`, `OffsetTimeOriginal`, `ExposureTime`, `FNumber`, `ISOSpeedRatings`/`PhotographicSensitivity`, `FocalLength`, `FocalLengthIn35mmFilm`, `ExposureProgram`, `WhiteBalance`, `ExifVersion = "0232"`.
-- **Types:** Unsigned rationals (`RATIONAL`: two `uint32` big-endian, denominator `> 0`) for `ExposureTime`, `FNumber`, `FocalLength`, `ApertureValue`; signed rational (`SRATIONAL`) for `ExposureBiasValue`; `SHORT` for `ISOSpeedRatings`, `FocalLengthIn35mmFilm`, `Orientation`; ASCII strings NUL-terminated. Reject/repair zero denominators (`denominator = 0 -> 1`).
+- **Types:** Unsigned rationals (`RATIONAL`: two `uint32` in declared TIFF byte order, denominator `> 0`) for `ExposureTime`, `FNumber`, `FocalLength`, `ApertureValue`; signed rational (`SRATIONAL`) for `ExposureBiasValue`; `SHORT` for `ISOSpeedRatings`, `FocalLengthIn35mmFilm`, `Orientation`; ASCII strings NUL-terminated. Reject invalid denominators. Use big-endian for the JPEG segment length.
 - **Preservation:** Re-serialization must copy every non-EXIF JPEG segment byte-for-byte (including APP11 JUMBF segments written by C2PA), so provenance never gets stripped or invalidated by EXIF edits. Tests cover exact byte equality of preserved segments.
 
 ### 4.5 Photo Provenance Manifest Contract
@@ -290,10 +261,10 @@ States: `IDLE -> PRECAPTURING -> CAPTURING -> HANDOFF -> PROCESSING -> (IDLE | E
 | **Latency** | 12 MP banded GPU JPEG development | `< 800 ms` on mid-range Snapdragon/Dimensity GPUs |
 | **Latency** | Startup `GpuSelfTest` | `< 250 ms` |
 | **Latency** | Audio/haptic feedback on dial/ratio step | `< 20 ms` via preloaded `SoundPool` (all `.wav` loaded in `onResume`/`load()`) |
-| **Memory** | Peak GPU + native intermediate memory | `< 80 MB` even on 50 MP sensors. Raw frame lives in the disk spool, never duplicated as a second full-resolution heap array. GPU working set = band input (≤ 76 rows = `bandRows + 2*(r+2)` × width × 2 B) + up to three RGBA16F working band buffers (≤ 76 × width × 8 B each) + RGBA8 output band (64 × width × 4 B) + built-in 33³ RGBA16F LUT (~287 KB) + optional active User LUT (max 65³ RGBA32F, ~4.4 MB) + histogram buffer (1 KB) + preview overlay pass buffers (≤ 1080p RGBA8) ≈ 23–28 MB for an 8256-px-wide sensor; `bandRows = 64`, immediate `image.close()`, `DngCreator.writeInputStream`, `ComponentCallbacks2` trim cache eviction. |
+| **Memory** | Peak GPU + native intermediate memory | `< 80 MB` including preview, mapped staging, padding, f32 box sums and encoder scratch. Budget `84·width·2` RAW bytes, up to three `84·width·8` signed RGBA16F bands, `64·width·4` output, 1 KiB histogram and `16·(33³ + 65³)` LUT bytes before overhead. Profile at 8256 px, reduce band height under pressure, release transient allocations on trim. Stream the disk spool and close images promptly. |
 | **Stability** | Burst resilience | 5 consecutive rapid shots complete with 0 `ImageReader` stalls, 0 ANRs, 0 OOMs; at most 1 pending develop job is queued, and the RAW spool guarantees capture never blocks on JPEG development |
 | **Stability** | Capture spool hygiene | Spool files deleted after successful publish or after 3 failed attempts; startup cleanup removes spool files older than 24 h |
-| **Color accuracy** | Neutrality invariant | Neutral scene gray maps to `(1.0, 1.0, 1.0)` within `±1e-4` across 2856K–6500K in `ColorMatrixSolverTest` |
+| **Color accuracy** | Pre-look neutrality | Binary64 solver error ≤ 1e-6 per channel at 2500–9000 K for the §9.4 fixtures. Test GPU storage separately. |
 | **Determinism** | GPU self-test | Synthetic 16-bit RGGB pattern checksum matches reference within `1/255` per channel on every launch; repeated runs produce identical output; adds reference vectors for Malvar kernels, tetrahedral LUT identity/neutral axis, guided-filter flat-region invariance, Sobel peaking, and `>= 0.98` zebra threshold |
 | **Latency** | RAW-Only & assist overlays | RAW-Only bypass adds zero GPU/JPEG work: 5-shot burst releases single-flight in `< 150 ms`/frame with 0 develop jobs; preview peaking/zebra pass `< 2 ms` per 1080p frame; viewfinder ratio detent feedback `< 20 ms` audio/haptic |
 | **Determinism** | Multi-frame capture | AEB frames land within `±0.05 EV` of `-1 / 0 / +1 EV` relative to the metered base (or report clamped actual offset); Intervalometer schedule on `elapsedRealtime()` fires within `±50 ms` at a 5 s interval over 10 shots with zero overlapping captures |
@@ -334,8 +305,8 @@ States: `IDLE -> PRECAPTURING -> CAPTURING -> HANDOFF -> PROCESSING -> (IDLE | E
 |---|---|---|
 | Device lacks `CAPABILITIES_RAW` | `CameraCapabilityProbe` at startup | Non-crashing capability banner (`RAW unsupported on this device`); disable shutter and show capability info; never crash |
 | RAW advertised but returned layout is not 16-bit 1-plane `RAW_SENSOR` | Handoff validator before spool copy | Close `Image` in `finally`; fail capture with `ErrorRed` diagnostic ("Unsupported RAW layout: format/plane/stride"); never write a corrupt `.dng` |
-| `STATISTICS_LENS_SHADING_MAP` null or invalid gain | `RawMetadataExtractor` | Substitute 1x1 identity gain map `[1, 1, 1, 1]`; mark diagnostic chip |
-| `SENSOR_NEUTRAL_COLOR_POINT` missing | `RawMetadataExtractor` | Fallback to `COLOR_CORRECTION_GAINS` normalized to green; else `[1, 1, 1]` |
+| `STATISTICS_LENS_SHADING_CORRECTION_MAP` null or invalid gain | `RawMetadataExtractor` | Substitute 1x1 identity gain map `[1, 1, 1, 1]`; mark diagnostic chip |
+| `SENSOR_NEUTRAL_COLOR_POINT` missing | `RawMetadataExtractor` | Reciprocal `COLOR_CORRECTION_GAINS` per §9.4, then unit fallback |
 | `SENSOR_COLOR_TRANSFORM*` / `CALIBRATION_TRANSFORM*` missing | `ColorMatrixSolver` | Use forward matrix if available -> single-illuminant -> default sRGB chain; set `uncalibrated` and log |
 | Precapture AE/AF lock timeout | 1500 ms deadline on `CaptureSession` callback | Proceed with immediate `TEMPLATE_STILL_CAPTURE` using current AE/AF state |
 | Shutter speed / ISO not exactly representable | Quantize requested value to nearest supported step inside `SENSOR_INFO_EXPOSURE_TIME_RANGE` / `SENSOR_INFO_SENSITIVITY_RANGE` | Snap UI tile to the quantized value and mark boundary haptic; never send an out-of-range request |
@@ -400,24 +371,20 @@ This section is **normative**. Shader math evaluates in IEEE-754 binary32 unless
 
 ### 9.1 Linear Energy Normalization (`develop.wgsl` — Stage 1)
 
-- **Coordinates & alignment:** The RAW spool holds tightly packed 16-bit little-endian samples (`p(x, y)`) for the `SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE` rectangle (`left, top, width, height`). Shader texture coordinates are active-array-relative; raw padding (`rowStride > width * 2`) is removed at handoff. Pixels outside the active rectangle are never read into the pipeline.
-- **CFA lookup:** The 2×2 position index is `c = ((y & 1) * 2 + (x & 1))`, resolved through the runtime arrangement table (`RGGB`, `GRBG`, `GBRG`, `BGGR`) to the channel identity `{R, Gr, Gb, B}`. The same parity bits steer kernel choice in §9.3.
-- **Black level `B_c`:** `B_c = dynamicBlack[y]` when `SENSOR_DYNAMIC_BLACK_LEVEL` exists and that row entry is `> 0`; otherwise `B_c = blackPattern[c]` (`SENSOR_BLACK_LEVEL_PATTERN`, row-major `[R, Gr, Gb, B]`); missing pattern falls back to `0`.
-- **White level `W`:** `SENSOR_INFO_WHITE_LEVEL`; fallback `1023` (`≤10` bit), `4095` (`≤12`), `16383` (`≤14`), else `65535`.
-- **Normalization law (exact):**
-  $$x_{\text{lin}}(x, y) = \operatorname{clamp}\!\left(\frac{p(x, y) - B_c}{\max(W - B_c,\,1)},\ 0.0,\ 1.0\right)$$
-- **Guards & statistics:** If `W <= B_c`, use denominator `1` and emit diagnostic `whiteLevelInvalid`. Count samples with `p >= W` into the highlight-clipping statistic. Values at or below `B_c` are exactly `0.0`; values at or above `W` are exactly `1.0`.
+- Validate one RAW16 plane, pixel stride 2, row bounds and byte order. Strip padding when spooling the full DNG image. For development only, map the pre-correction rectangle from `SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE` into the delivered buffer. Account for any origin already removed by the stream. Reject inconsistent bounds. Never apply an offset twice.
+- Resolve the full sensor coordinate `(X,Y)` before crop, band offset or orientation. Site `c = 2·(Y mod 2) + X mod 2` indexes both the arrangement string and the four black levels in CFA order. Zero is valid. Prefer finite nonnegative `CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL` (four entries) and valid `SENSOR_DYNAMIC_WHITE_LEVEL` independently, otherwise use `SENSOR_BLACK_LEVEL_PATTERN` and `SENSOR_INFO_WHITE_LEVEL`. Retry static levels if any `W ≤ B_c`. If unresolved, keep the DNG and disable JPEG for this frame.
+- `x_lin = (f32(p) − B_c)/(W − B_c)`. Record `p ≥ W` separately for saturation statistics. Preserve negative read noise and values above one through demosaic and chroma filtering. Signed half-float storage is allowed within range. Never subtract unsigned integers. A seeded two-million-sample dark frame (64 DN pedestal, 4 DN standard deviation, white 4095) measured mean −1.795e−7 versus +3.944e−4 after flooring.
 
 ### 9.2 4-Channel Bilinear Lens Shading (`develop.wgsl` — Stage 2)
 
-- **Map acquisition:** Requests set `STATISTICS_LENS_SHADING_MAP_MODE = STATISTICS_LENS_SHADING_MAP_MODE_ON`; `CaptureResult.STATISTICS_LENS_SHADING_MAP` yields a 4-channel grid of dimensions `W_g = getColumnCount()`, `H_g = getRowCount()` in channel order `[R, Ge, Go, B]` (map gain layout row-major over `v`, then `u`).
+- **Map acquisition:** Requests set `STATISTICS_LENS_SHADING_MAP_MODE = STATISTICS_LENS_SHADING_MAP_MODE_ON`; `CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP` yields a 4-channel grid of dimensions `W_g = getColumnCount()`, `H_g = getRowCount()` in channel order `[R, Ge, Go, B]` (map gain layout row-major over `v`, then `u`).
 - **CFA channel selection at raw site `(x, y)`:**
   - `R` site -> channel `0` (`R`)
   - `G` site on an even sensor row -> channel `1` (`Ge`)
   - `G` site on an odd sensor row -> channel `2` (`Go`)
   - `B` site -> channel `3` (`B`)
   This mapping holds for every CFA arrangement once the site's color identity is resolved in §9.1; it preserves separate shading calibration for the two green sites.
-- **Normalized grid coordinates** over the capture result's pre-correction active rectangle (origin `active.left/top`, size `W_pre × H_pre`):
+- **Grid coordinates** use the entire calibrated active pixel rectangle in sensor coordinates, independent of the digital crop. Register its origin against the pre-correction RAW window. A singleton dimension has coordinate zero. In the equations below `x,y` are sensor positions, `W_pre,H_pre` are the registered map extent:
   $$u = \operatorname{clamp}\!\left(\frac{x - x_{\text{act}}}{W_{\text{pre}} - 1},\, 0,\, 1\right),\qquad v = \operatorname{clamp}\!\left(\frac{y - y_{\text{act}}}{H_{\text{pre}} - 1},\, 0,\, 1\right)$$
   $$gx = \operatorname{clamp}\!\left(u\,(W_g - 1),\, 0,\, W_g - 1\right),\qquad gy = \operatorname{clamp}\!\left(v\,(H_g - 1),\, 0,\, H_g - 1\right)$$
 - **Bilinear gain sample:** Let `i0 = floor(gx)`, `j0 = floor(gy)`, `i1 = min(i0 + 1, W_g - 1)`, `j1 = min(j0 + 1, H_g - 1)`, `fx = gx - i0`, `fy = gy - j0`. With `G[ch][row][col]` the stored gain:
@@ -425,7 +392,7 @@ This section is **normative**. Shader math evaluates in IEEE-754 binary32 unless
 - **Application (pre-demosaic, per raw sample):**
   $$x_{\text{flat}}(x, y) = x_{\text{lin}}(x, y)\cdot g_c(u, v)$$
   Gains are applied as supplied (never inverted, never re-normalized). Output is not clamped above `1.0` so highlights remain in float headroom.
-- **Fallback:** Missing map, non-finite gain, or any sampled gain `<= 0` selects the 1×1 identity grid `[1, 1, 1, 1]` and emits a capability diagnostic.
+- **Fallback:** missing, empty or nonfinite grid or any gain below 1 → identity plus diagnostic. Use the residual map supplied with the still result even if the sensor applies some correction. Never reuse stale preview gains.
 
 ### 9.3 5×5 Malvar-He-Cutler Bayer Demosaic (`develop.wgsl` — Stage 3)
 
@@ -470,85 +437,81 @@ $$\hat{v}(x,y) = \frac{1}{16}\sum_{r=-2}^{2}\sum_{c=-2}^{2} K[r, c]\; x_{\text{f
 - Site color `G`: output `G = x_flat(x,y)`; for each missing chroma color (`R` or `B`): use `K_RB_at_G_h` if that color occupies horizontal neighbors on the site's row, otherwise `K_RB_at_G_v` (vertical neighbors in the site's column). Equivalently: at a G site in an R row, `R` uses `_h` and `B` uses `_v`; at a G site in a B row, `B` uses `_h` and `R` uses `_v`.
 
 **Boundaries, clipping, halo:**
-- Samples outside the active array replicate the nearest active edge pixel (within the 2-px border).
-- After convolution, clamp negative values to `0.0` (`max(0.0, v)`); values above `1.0` remain unclipped.
-- Flat-field invariant: every kernel sums to `16`, so any constant mosaic value returns that value exactly; on a neutral flat field all three channels agree.
+- Reflect at the physical boundaries without repeating the endpoint (`−1 → 1`, `width → width−2`), preserving CFA phase. Require at least two sites per dimension. Keep signed output. At internal strip boundaries always read real neighboring rows.
+- Check each channel independently on constant color and affine ramps in the valid interior. The kernels have unit desired-color DC response, zero other-color DC response and zero first moments. Reflection preserves constants but changes ramp slope at the perimeter.
 - **Strip halo:** Every output pixel's 5×5 support spans rows `y-2..y+2`, so each develop band needs 2 input rows above and 2 below (`bandRows = 64` -> 68 raw rows before spatial expansion). The full pipeline's fused spatial halo is defined in §9.6.
 
 ### 9.4 DNG Dual-Illuminant Calibration (`ColorMatrixSolver.kt` + `develop.wgsl` — Stages 4–5)
 
-**White balance normalization (Stage 4):**
-- Neutral color point `n = (r_n, g_n, b_n)` from `SENSOR_NEUTRAL_COLOR_POINT`; validate finite and `> 0`. Multipliers:
-  $$w = \left(\frac{g_n}{r_n},\ 1.0,\ \frac{g_n}{b_n}\right) = (w_r, 1.0, w_b),\qquad \text{cameraWhite} = \left(\frac{1}{w_r},\ 1.0,\ \frac{1}{w_b}\right) = \left(\frac{r_n}{g_n},\ 1.0,\ \frac{b_n}{g_n}\right)$$
-  so `diag(w) * cameraWhite = (1, 1, 1)` exactly.
-- Fallback when neutral point is missing/invalid: `COLOR_CORRECTION_GAINS` normalized to green gives `w = (red/green, 1, blue/green)`; if neither exists, `w = (1,1,1)` + diagnostic.
+**Neutral and temperature.** Reject invalid rationals and nonpositive or nonfinite neutrals. Fallback `n = (1/R, 2/(Ge+Go), 1/B)` from valid correction gains, then `(1,1,1)` with a diagnostic. Set `w = n/max(n)`. This fixes the exposure convention at the first neutral channel to saturate. `AB = I` for these Camera2 fixtures. Missing `CC` defaults to identity.
 
-**Scene CCT and inverse-CCT blend weight `g`:**
-- Convert the neutral point (or fallback gains) to a chromaticity `(x, y)` via the D65-normalized sensor-to-XY transform, apply McCamy's cubic:
-  $$n_m = \frac{x - 0.3320}{y - 0.1858},\qquad CCT = -449\,n_m^3 + 3525\,n_m^2 - 6823.3\,n_m + 5520.33$$
-  and clamp the scene CCT `T = clamp(CCT, min(T1,T2), max(T1,T2))` where `T1`, `T2` are the reference illuminant CCTs (table in Stage 5).
-- Blend weight (weight of illuminant 1):
-  $$g = \operatorname{clamp}\!\left(\frac{1/T - 1/T_2}{1/T_1 - 1/T_2},\ 0,\ 1\right)$$
-  Equivalently in mireds (`m = 10^6/T`): `g = (m - m2)/(m1 - m2)`. If `|T1 - T2| < 1e-6` (single illuminant), `g = 1`. `g = 1` at `T = T1` selects illuminant 1; `g = 0` at `T = T2` selects illuminant 2.
-- Interpolate matrices element-wise:
-  $$M(g) = (1 - g)\,M_2 + g\,M_1 \quad\text{for } CM(g),\; CC(g),\; FM(g)$$
-  If one pair (`CM1/2`, `CC1/2`, `FM1/2`) is missing, use the other as both illuminants; `CC` defaults to identity; if `CC(g)` is identity, skip its multiply.
+For trial temperature `T`, set `g = clamp((1/T − 1/T2)/(1/T1 − 1/T2),0,1)`. Blend each available pair `M = g M1 + (1−g) M2` for color (`CM`), calibration (`CC`) and forward (`FM`) matrices separately. For one complete profile or equal temperatures use that profile directly. Never synthesize a pair from mismatched endpoints.
 
-**Camera-to-XYZ(D50) chain:**
-1. **Forward-matrix path (preferred):** `XYZ_D50 = FM(g) · CC(g) · (w ⊙ RGB_demosaiced)`. `FM1/2` are D50-referred `ForwardMatrix` values from `SENSOR_FORWARD_MATRIX1/2`; no chromatic adaptation is applied on this path.
-2. **Color-matrix path (no forward matrix):** `XYZ_ref = CC(g) · CM(g) · (w ⊙ RGB_demosaiced)` where `CM1/2` are `SENSOR_COLOR_TRANSFORM1/2`. Then adapt the scene illuminant white point (from `T`, normalized to `Y = 1`) to D50 with Bradford:
-   $$M_{\text{Bradford}}(T \to D50) = M_{BF}^{-1}\cdot\operatorname{diag}\!\left(\frac{\rho_{D50}}{\rho_T},\frac{\gamma_{D50}}{\gamma_T},\frac{\beta_{D50}}{\beta_T}\right)\cdot M_{BF}$$
-   $$M_{BF}=\begin{bmatrix}0.8951000 & 0.2664000 & -0.1614000\\ -0.7502000 & 1.7135000 & 0.0367000\\ 0.0389000 & -0.0685000 & 1.0296000\end{bmatrix},\qquad M_{BF}^{-1}=\begin{bmatrix}0.9869929 & -0.1470543 & 0.1599627\\ 0.4323053 & 0.5183603 & 0.0492912\\ -0.0085287 & 0.0400428 & 0.9684867\end{bmatrix}$$
-   with cone responses `(ρ, γ, β)^T = M_BF · XYZ_white`, D50 white `XYZ_D50_white = (0.9642, 1.0000, 0.8249)`, and `XYZ_D50 = M_Bradford(T -> D50) · XYZ_ref`.
-3. **Default fallback:** If every sensor color/forward matrix is absent or singular/non-finite, use `XYZ_D50 = M_Bradford(D65 -> D50) · M_sRGB_to_XYZ_D65 · (w ⊙ RGB_demosaiced)` with standard sRGB D65 to XYZ coefficients, and flag the capture `uncalibrated`.
+1. Form `C = AB·CC·CM` and `s = inverse(C)·w`. Convert `s = (X,Y,Z)` to CIE 1960 `uv = (4X,6Y)/(X+15Y+3Z)`. Require positive finite denominators.
+2. Project to the nearest point in squared uv distance on the [Krystek approximate locus](https://onlinelibrary.wiley.com/doi/10.1002/col.5080100109), using 80 ternary-search iterations over 2000–10000 K. With `t` in kelvin:
+   `u(t)=(0.860117757+1.54118254e−4 t+1.28641212e−7 t²)/(1+8.42420235e−4 t+7.08145163e−7 t²)`,
+   `v(t)=(0.317398726+4.22806245e−5 t+4.20481691e−8 t²)/(1−2.89741816e−5 t+1.61456053e−7 t²)`.
+3. Bisect `nearestK(s(T)) − T` on the same bracket. Positive residual raises the lower bound. Stop at absolute residual below 1e−8 K or reject after 48 iterations. Clamp the blend weight only. Recompute matrices at the accepted temperature. On singular, nonfinite or unconverged solutions try a valid single profile, then assume white-balanced linear sRGB (`inverse(M)·diag(1/w)` to ProPhoto) and flag `uncalibrated`. Synthetic convergence measures numerical consistency, not absolute CCT accuracy for real spectra.
 
-**Exact `XYZ_D50 -> linear ProPhoto RGB`:**
-$$M_{\text{XYZ}_{D50}\to\text{ProPhoto}} = \begin{bmatrix} 1.3459433 & -0.2556075 & -0.0511118 \\ -0.5445989 & 1.5081673 & 0.0205351 \\ 0.0 & 0.0 & 1.2118128 \end{bmatrix}$$
+**Highlight policy.** Before either branch, for signed demosaiced `p`, define `smooth(z)=a²(3−2a)`, `a=clamp(z,0,1)`. Set `h=smooth((max(p)−0.98)/0.02)·smooth((min_i(p_i/w_i)−0.95)/0.05)`, `p' = p − h·max(p−w,0)` componentwise. This smoothly limits excess only when all channels approach their neutral thresholds. For `p=min(Lw,1)` it restores `w` at `L≥1` and preserves lower neutrals. A single clipped channel in a colored subject cannot uniquely determine lost color. This rendering policy is separate from DNG calibration.
 
-**Combined uniform:** `cameraToProPhoto = M_XYZ_D50_to_ProPhoto · M_camera_to_XYZ_D50` (3×3 row-major float32). `develop.wgsl` computes:
-$$RGB_{\text{ProPhoto}} = M_{\text{cameraToProPhoto}} \cdot \big(w \odot RGB_{\text{demosaiced}}\big)$$
-`ColorMatrixSolver` emits the same `cameraWhite`, `ColorMatrix1/2`, `ForwardMatrix1/2`, and `AsShotNeutral = cameraWhite` for `DngTagPatcher`. Invariant: `diag(w) · cameraWhite = (1,1,1)` and full-scale neutral maps to `(1,1,1)` in linear ProPhoto within `±1e-4` across `[2856 K, 6500 K]`.
+**Choose one transform** ([DNG 1.6, pp. 85–88](https://helpx.adobe.com/content/dam/help/en/photoshop/pdf/dng_spec_1_6_0_0.pdf)).
+
+- **A, valid forward profile.** Set `J=inverse(AB·CC)`, `r=J·w`, `D=diag(1/r)` for positive finite `r`. Reconcile the profile white with the working white via `F=diag(W50/(FM·1))·FM` for positive finite row sums (division componentwise). Reject invalid profiles. `XYZ50=F·D·J·p'`. Do not rescale `r` again. Doing so multiplies neutral luminance by `max(r)`. No additional Bradford or independent WB stage.
+- **B, no usable forward profile.** `B=inverse(C)`, `s=B·w`, `Y_s=s.y>0`, `W_s=s/Y_s`. Then `XYZ50=CAT(W_s,W50)·B·p'/Y_s`. No reciprocal channel gains here. Keep the measured white for adaptation even when the temperature blend reaches an endpoint.
+- Compose the selected linear matrix with `X` below into `cameraToProPhoto`. Upload `w` separately for the guard. Preserve original DNG tags. In WGSL upload matrix columns explicitly or dot three aligned rows with the input vector.
+
+**Working constants.** Use [Lindbloom's RGB/XYZ convention](http://www.brucelindbloom.com/Eqn_RGB_XYZ_Matrix.html), `W50=(0.96422,1,0.82521)`, `W65=(0.95047,1,1.08883)`. The [Camera2 CTS converter](https://android.googlesource.com/platform/cts/+/master/tests/camera/src/android/hardware/camera2/cts/rs/RawConverter.java) uses `(0.9642,1,0.8249)`. Keep that white confined to comparison fixtures. [Bradford adaptation](http://www.brucelindbloom.com/Eqn_ChromAdapt.html) uses `CAT(a,b)=inverse(A)·diag((A·b)/(A·a))·A`.
+
+For each primary `(x,y)` place `(x,y,1−x−y)` in a column of `U`. Scale `RGBtoXYZ=U·diag(inverse(U)·W)`. Build `P` from ProPhoto `(.7347,.2653),(.1596,.8404),(.0366,.0001)` at W50 and `S` from sRGB `(.64,.33),(.30,.60),(.15,.06)` at W65. Use unrounded derivations internally. `X·W50=1` and `M·1=1`. Only the RGB-to-RGB matrix requires unit row sums.
+
+```text
+A = [ 0.8951   0.2664  -0.1614
+     -0.7502   1.7135   0.0367
+      0.0389  -0.0685   1.0296 ]
+X = inverse(P)
+  = [ 1.345943300939 -0.255607509317 -0.051111765871
+     -0.544598869459  1.508167317721  0.020535141587
+      0               0               1.211812750694 ]
+M = inverse(S) · CAT(W50,W65) · P
+  = [ 2.034075867985 -0.727334152855 -0.306741715130
+     -0.228813164157  1.231730129597 -0.002916965440
+     -0.008569786075 -0.153286653566  1.161856439640 ]
+```
 
 ### 9.5 Noise-Profile Chroma Denoise (`spatial.wgsl`)
 
-- **Noise variance model:** `SENSOR_NOISE_PROFILE` supplies per-channel pairs `(S_c, O_c)` for the normalized signal law
-  $$\sigma_c^2(x) = S_c\, x + O_c$$
-  Pairs reported in raw DN units are normalized by `(W - B_c)^2`: `S'_c = S_c/(W - B_c)^2`, `O'_c = O_c/(W - B_c)^2`. Missing profile defaults (already normalized units): `S = 1e-4`, `O = 1e-5` per channel. For chroma filtering use effective luminance-law coefficients `S_eff = mean(S'_R, S'_G, S'_B)`, `O_eff = mean(O'_R, O'_G, O'_B)`, so `σ²(x) = S_eff · x + O_eff` and at pixel luminance `σ²(Y_p) = max(S_eff · Y_p + O_eff, 1e-8)`.
-- **Opponent transform (linear ProPhoto input RGB):**
-  $$Y = 0.2880402\,R + 0.7118741\,G + 0.0000857\,B,\qquad C_1 = R - Y,\qquad C_2 = B - Y$$
-  Inverse: `R = Y + C1`, `B = Y + C2`, `G = (Y - 0.2880402 R - 0.0000857 B) / 0.7118741`.
-- **Edge-weighted chroma smoothing:** 5×5 window (`|dx|, |dy| <= 2`), `σ_s = 1.5 px`, range variance from the luma noise law:
-  $$w_{pq} = \exp\!\left(-\frac{(x_p-x_q)^2 + (y_p-y_q)^2}{2\sigma_s^2} - \frac{(Y_p - Y_q)^2}{2\,\sigma_r^2(p)}\right),\qquad \sigma_r^2(p) = \max(4\,\sigma^2(Y_p), 10^{-8})$$
-  $$C_i^{\text{smooth}}(p) = \frac{\sum_q w_{pq}\,C_i(q)}{\sum_q w_{pq}},\qquad i \in \{1,2\}$$
-  $$C_i'(p) = (1 - \alpha_p)\,C_i(p) + \alpha_p\,C_i^{\text{smooth}}(p),\qquad \alpha_p = \operatorname{clamp}\!\left(k_n\sqrt{\sigma^2(Y_p)},\ 0,\ 0.85\right)$$
-  with `k_n = 8.0` default (uniform; captures high-ISO strength scaling via `sqrt(S·Y+O)`).
-- **Luma invariance:** `Y` is passed through bit-exact (`Y' = Y`); no denoise touches luminance, preserving luminance sharpness and grain. The 5×5 window radius is 2 px, within the spatial halo `r >= 2` (§9.6). Recombination happens after base/detail tone mapping in §9.6.
+Read `SENSOR_NOISE_PROFILE` in CFA order. Camera2 uses normalized signal units. For each finite pair use `S=max(S,0)`, `O=max(O,1e−8)`. Substitute `(0.0001,0.00001)` for malformed pairs. For a separately declared black-subtracted DN model only, divide slope by `W−B_c` and intercept by `(W−B_c)²`. Use the arithmetic mean of four valid or substituted pairs as a range-weight heuristic, not a calibrated post-matrix covariance.
+
+Let `l=P[1,:]=(0.288040237862,0.711874097236,0.000085664902)`, `Y=l·rgb`. Use orthonormal rows `u=normalize(l)`, `v=normalize(u×1)`, `u×v` for `Q`. `Q·rgb=(Y/length(l),C1,C2)` preserves energy, with inverse `transpose(Q)`. Retain the original `Y` separately. For each chroma row `j` filter `z_j=C_j−Y·sum(Q_j)` so a neutral ramp has zero residual.
+
+For a 5×5 window centered at `p`, `σ=sqrt(S·max(Y_p,0)+O)`, `a=min(0.85,8σ)`, `w_i=exp(−distance²/4.5 − (Y_i−Y_p)²/(2·(8σ)²))`. Include the center. Add `a·(sum(w_i z_i)/sum(w_i)−z_p)` to each original chroma coordinate. Leave the first coordinate unchanged, then invert. Use signed f32 through this calculation.
 
 ### 9.6 Edge-Preserving Guided Filter & Base/Detail Tone Layers (`spatial.wgsl`)
 
-- **Log-luminance guidance:** From linear input luma `Y` (`max(Y,0)`), define `I = log2(Y + 1e-4)`.
-- **Box mean operator:** Radius `r = clamp(round(min(W, H) / 512), 2, 4)` pixels; kernel size `(2r+1) × (2r+1)`. `boxMean(Z)` is implemented as separable horizontal then vertical box averages with edge-clamped sampling (exact mean over the `(2r+1)^2` window).
-- **Self-guided filter equations (guidance = filter input = `I`):**
-  $$\mu_I = \text{boxMean}(I),\qquad \sigma_I^2 = \max\!\big(\text{boxMean}(I^2) - \mu_I^2,\ 0\big)$$
-  $$a_k = \frac{\sigma_I^2(k)}{\sigma_I^2(k) + \varepsilon},\qquad b_k = (1 - a_k)\,\mu_I(k),\qquad \varepsilon = 0.01\ \text{(log2-luminance}^2\text{)}$$
-  $$q_i = \text{boxMean}(a)_i\, I_i + \text{boxMean}(b)_i$$
-  Detail layer: `d_i = I_i - q_i`. Flat regions (`σ² -> 0`) give `a -> 0`, `q -> mean(I)`, `d -> 0` (no detail); edges (`σ² >> ε`) give `a -> 1`, `q ≈ I` (edge preserved, no halo blur).
-- **Fused strip halo:** The vertical box pass needs `r` input rows above and below each output strip; the develop pass itself needs 2 raw rows above/below for the 5×5 demosaic. Therefore each pipeline band reads `bandRows + 2(r + 2)` raw input rows (max `64 + 12 = 76` for `r = 4`); rows beyond the active frame replicate edge rows. All spatial passes operate on output strips aligned to `bandRows = 64`.
-- **Percentile anchors:** Computed once per capture from a downsampled linear luminance analysis frame (long edge ≤ 1024 px, after exposure push) or synchronized preview fallback: linear luma percentiles `P05`, `P50`, `P99.5`; clamp `P99.5` to `[0.5, 1.0]`; convert to log domain `q_p = log2(P_p + 1e-4)`. Fewer than 1000 valid samples uses defaults `(P05, P50, P99.5) = (0.0, 0.18, 0.9)` -> `(q05, q50, q99)`.
-- **Shadow recovery on the base layer** (`s = 0.25` default, `0 <= s <= 1`, `0` disables):
-  $$t = \operatorname{clamp}\!\left(\frac{q_i - q_{05}}{q_{50} - q_{05}},\ 0,\ 1\right),\qquad q_s = \begin{cases} q_{05} + (q_{50} - q_{05})\, t^{\,1/(1+s)}, & q_i < q_{50}\\ q_i, & q_i \ge q_{50}\end{cases}$$
-  anchoring `q05` (black floor) and `q50` (mid-gray) exactly; guard `q50 <= q05` by bypassing shadow lift.
-- **Highlight roll-off on the base layer** (`h = 0.5` default, units `1/stop`):
-  $$q_{hi} = \begin{cases} q_{99} + \dfrac{q_s - q_{99}}{1 + h\,(q_s - q_{99})}, & q_s > q_{99}\\[4pt] q_s, & q_s \le q_{99}\end{cases}$$
-  This is C¹ at `q99` (slope 1) with asymptote `q99 + 1/h = q99 + 2` stops, smoothly compressing highlights instead of clipping.
-- **Clarity on the detail layer** (`κ = 0.15` default, clamped `[-0.5, 1.0]`):
-  $$d_{\text{out}} = (1 + \kappa)\,d_i$$
-- **Recombination:** `I_out = q_base + d_out` where `q_base = q_hi`; `Y_out = max(2^{I_out} - 1e-4, 0)`. Preserve color ratios from the chroma-denoised channels of §9.5: `rho1 = C1'/max(Y,1e-4)`, `rho2 = C2'/max(Y,1e-4)`; `R_out = Y_out (1 + rho1)`, `B_out = Y_out (1 + rho2)`, `G_out = Y_out (1 - 0.2880402(1 + rho1) - 0.0000857(1 + rho2))/0.7118741`; clamp negative channels to `0.0` before passing linear ProPhoto `RGBA16F` to `grade.wgsl`.
-- **Evaluation order inside `spatial.wgsl`:** split `Y/C1/C2` -> self-guided filter + base/detail `q,d` -> chroma denoise on `C1,C2` -> shadow recovery + highlight roll-off on `q` and clarity on `d` -> luma `Y_out` -> recompose RGB. When spatial is disabled (e.g., minimal preview path or look off), the pass is a pass-through.
+- `I=log2(max(Y,1e−4))`. Use the full-resolution [guided filter](https://arxiv.org/pdf/1505.00996) with `r=clamp(round(min(width,height)/512),2,4)`. `box` averages a square of side `2r+1` with replicated physical edges, separable horizontal and vertical f32 sums. Keep moments and coefficients in f32.
+- `μ=box(I)`, `var=max(box(I²)−μ²,0)`, `a=var/(var+0.01)`, `b=(1−a)μ`, `q=box(a)·I+box(b)`, `d=I−q`. Two successive averages need `2r` rows per side. Chroma and guidance run in parallel on the same demosaiced input. Total RAW halo `2+max(2,2r)`. Discard halos after filtering.
+- Sample finite positive working Y on one frame-global 16-pixel grid before rendering. Use nearest-rank percentiles 5, 50, 99.5, defaults `(0.01,0.18,0.9)` below 1000 samples. Log-floor as above to produce `lo,mid,hi`. Freeze these for every band.
+- Define `R(v,h)=v²/(h+v)` for nonnegative `v`. Compute `Δ=0.25 R(max(mid−q,0),max(0.25,mid−lo)) − 0.5 R(max(q−mid,0),max(0.25,hi−mid)) + 0.15 d`. The two terms lift shadows and compress highlights with zero slope change at the pivot. Multiply reconstructed RGB by `2^Δ` once. This avoids division by dark Y and avoids turning the log floor into visible gray. Bypass spatial processing with `Δ=0` and original RGB.
+
 
 ### 9.7 Tetrahedral 3D LUT & Grade Pipeline (`CubeLutParser.kt` + `grade.wgsl`)
 
-**Adobe Cube 1.0 parsing contract (`CubeLutParser.kt`):**
+**Original display transform and offline look generation.** Use one scalar sigmoid and a bounded color direction. The design draws on [filmic RGB](https://docs.darktable.org/usermanual/5.6/en/module-reference/processing-modules/filmic-rgb/) and [AgX](https://github.com/sobotka/AgX) / [AgXc](https://github.com/MrLixm/AgXc) for highlight desaturation and gamut control. The following parameters are FRMLN design choices.
+
+1. `rgb=M·(2^evPush · workingRGB)` in linear sRGB. Keep negative components. Let `y=S[1,:]·rgb` for color and `y=(0.34,0.56,0.10)·rgb` for MONO. Output black for `y≤0`. For `y>0`, `T=1/(1+((1−m)/m)·(0.18/y)^p)` gives `T(0.18)=m`. Evaluate in log space if needed.
+2. Define `d=(rgb−y)/max(y,max_i abs(rgb_i−y))`. Sample the built-in signed direction cube at `x=(1+d)/2` with tetrahedral interpolation. Generate each node using `d=2x−1=(r,g,b)` and the recipe below. All clamps without bounds mean [0,1].
+3. `displayLinear=T·1 + T(1−T)·D`. Every node satisfies `|D_i|≤1`, preserved by convex interpolation. Each channel lies between `T²` and `2T−T²`. For a fixed positive exposure ray the direction is constant, derivative `1+(1−2T)D_i≥0` with respect to T. Channel differences retain their sign and vanish toward white. This guarantee applies before arbitrary user transforms.
+
+| Look | p | m | Direction D |
+|---|---:|---:|---|
+| NEUT · Neutral Honest | 1.24 | 0.180 | `0.98d`. Slight primary inset without hue rotation. |
+| CHRM · Cool Filmic / Urban Negative | 1.13 | 0.205 | `w=clamp(3(r−g))·clamp(4(g−b))`, `j=clamp(2(g−max(r,b)))`. Use `(0.81+0.15w−0.18j)d + (1−w)(−0.026,0.006,0.033) + j(0.045,−0.025,0.060)`. Warm hues suppress cyan bias, greens soften toward olive/teal. Tint fades with the shoulder. |
+| MONO · Silver Monochrome | 1.43 | 0.160 | `D=(0,0,0)`. The warm-weighted panchromatic mixer precedes the steeper toe. |
+
+**Offline workflow.** For each recipe write a deterministic 33³ text Cube with title, unit domain, R-fastest nodes and 17 significant digits, retaining signed outputs. These internal direction tables require the associated scalar shader. Never present them as standalone user grades. Reparse, check count, bounds, neutral and saturated rays, corners, continuity, and identity controls. Record recipe version, curve, mixer, domain and SHA-256 in the catalog. Package f32 tables for integer fetch. Compare decoded assets with the generator and reject drift above 1e−6 per component. Keep the curve outside the cube to preserve HDR headroom.
+
+**[Adobe Cube 1.0](https://kono.phpage.fr/images/a/a1/Adobe-cube-lut-specification-1.0.pdf) parsing contract (`CubeLutParser.kt`).** Validate the format range `2..256` before allocation. The mobile import policy accepts only `17,33,65`. Distinguish unsupported sizes from malformed files. Reject duplicate headers and directives after data.
 - Accepted file grammar: newline-separated records; blank lines and `#` comment lines ignored; keyword/value tokens whitespace-separated. Supported keywords: `TITLE "<string>"` (optional, once; sanitize to printable ASCII, trim to ≤ 64 chars, fallback to filename stem), `LUT_3D_SIZE N` (required, exactly once; `N ∈ {17, 33, 65}`), `DOMAIN_MIN r g b` and `DOMAIN_MAX r g b` (optional, once each; default `0 0 0` / `1 1 1`; finite values with `min < max` per channel). `LUT_1D_SIZE` and unknown directives are rejected.
 - Data rows: exactly `N^3` rows of three finite floating-point values (`r g b` lattice outputs). Any malformed token, extra/missing row, non-finite value, or input larger than `16 MiB` rejects the **entire** import atomically with a user-visible reason.
 - **Ordering (R-fastest):** row index `t` in `[0, N^3)` maps to lattice indices `i = t mod N` (R), `j = (t / N) mod N` (G), `k = t / N^2` (B). Flat memory index is `idx = i + N·j + N^2·k` (equivalent to the dataset line order `r + N*g + N^2*b`).
@@ -576,14 +539,13 @@ else:                 // fr < fg
     else:             // fg > fr > fb   (tetra: 000,010,110,111)
         out = c000 + fg*(c010-c000) + fr*(c110-c010) + fb*(c111-c110)
 ```
-- Each branch fetches exactly four lattice values: `c000` plus three corners along the chosen simplex. Weights are barycentric and sum to 1; ties (`fr == fg`, etc.) land on shared faces where adjacent branch formulas agree, so the interpolant is continuous. Tetrahedral interpolation reproduces any affine lattice exactly (trilinear error avoided).
-- **Neutral-axis fidelity:** Along `fr = fg = fb = f`, each branch reduces to `(1 - f) · c000 + f · c111` (all off-diagonal weights are zero), so neutral input interpolates only the cube diagonal lattice entries. An identity (or neutral-preserving) LUT therefore maps `000 -> 000` exactly, `111 -> 111` exactly, and keeps every gray on the neutral axis with zero hue drift (even for non-affine LUTs whose diagonal entries remain equal-channel).
+- Each branch reads four vertices. With sorted fractions `a≥b≥c`, weights are `(1−a,a−b,b−c,c)`. They sum to one, reproduce affine fields and agree on shared faces.
+- When all three fractional coordinates match, only the two diagonal corners contribute. Gray remains gray for a common domain and neutral-preserving diagonal. Unequal channel domains or intentionally tinted tables can change gray. Identity endpoints require corresponding node values.
 - **Grade pass order (normative, `grade.wgsl`):**
-  1. Exposure push in linear ProPhoto: `c1 = c_in · 2^{evPush}` (monotone EV scalar, units EV).
-  2. Percentile-anchored filmic tone curve using `P05`, `P50`, `P99.5` anchors (Stage 6), producing display-linear values.
-  3. Active base look (`NEUT`/`CHRM`/`MONO`) 33³ trilinear LUT in the linear working pipeline.
-  4. Exact working-space conversion to linear sRGB (D65, Bradford-adapted from D50):
-     $$M_{\text{ProPhoto}\to\text{sRGB}_{D65}} = \begin{bmatrix} 2.034075 & -0.727335 & -0.306742 \\ -0.228813 & 1.231731 & -0.002917 \\ -0.008570 & -0.153287 & 1.161856 \end{bmatrix}$$
+  1. Apply the §9.6 adjustment once, then exposure push.
+  2. Convert ProPhoto to linear sRGB using `M` (§9.4).
+  3. Evaluate the selected scalar and direction recipe above.
+  4. Use `displayLinear` for the [sRGB transfer](https://www.w3.org/TR/css-color-4/#color-conversion-code).
   5. Exact piecewise sRGB OETF (clamp linear input to `[0,1]` first):
      $$E(c) = \begin{cases} 12.92\,c, & c \le 0.0031308\\[2pt] 1.055\,c^{1/2.4} - 0.055, & c > 0.0031308 \end{cases}$$
      (Inverse EOTF for tests: `c = d / 12.92` for `d ≤ 0.04045`; else `((d + 0.055)/1.055)^{2.4}`.) This exact piecewise transfer is mandatory; a pure `c^{1/2.2}` approximation is not permitted.
@@ -597,11 +559,9 @@ else:                 // fr < fg
 
 - **APEX exposure value:**
   $$EV_{100} = \log_2\!\left(\frac{N^2}{t}\right) - \log_2\!\left(\frac{ISO}{100}\right)$$
-  with f-number `N`, exposure time `t` in seconds, and arithmetic ISO. `EV_100` is independent of both aperture/shutter and ISO; for a scene metered at `E = EV_100` with exposure compensation `c` EV (positive = brighter), the target implied exposure value is `E - c`, i.e. exposure settings satisfy:
+  with f-number `N`, seconds `t` and arithmetic ISO. This is the scene EV implied by the settings. Positive compensation `c` targets `E−c` for metered scene `E`.
   $$\log_2\!\left(\frac{N^2}{t}\right) - \log_2\!\left(\frac{ISO}{100}\right) = E - c$$
-- **1/3 EV step quantization and clamping:** Every EV-scaled quantity (`t`, `ISO`, `EV` compensation, and `N` in EV domain `2 log2 N`) advances in exact multiplicative steps `2^{k/3}`: for reference `q0` and hardware bounds `[q_min, q_max]`,
-  $$k = \operatorname{clamp}\!\left(\operatorname{round}\!\left(3\log_2\frac{q}{q_0}\right),\ k_{lo},\ k_{hi}\right),\qquad q_k = q_0 \cdot 2^{k/3}$$
-  with `q0 = 1 s` (shutter), `q0 = ISO 100` (sensitivity, rounded to integer ISO: `round(100 · 2^{k/3})`), `q0 = 1` (EV compensation grid mapped onto `CONTROL_AE_COMPENSATION_STEP`), and `k_lo/k_hi` derived from `[SENSOR_INFO_EXPOSURE_TIME_RANGE]`, `[SENSOR_INFO_SENSITIVITY_RANGE]`, or `CONTROL_AE_COMPENSATION_RANGE`. Values are clamped to hardware bounds; if a device exposes coarser quantization, the final request snaps to the nearest supported step inside the bounds (never out of range).
+- **Detents.** For positive shutter time or ISO, `k=round(3 log2(q/q0))`, `q'=clamp(q0·2^(k/3),min,max)` with `q0=1 s` or ISO 100. Round to integer ns or ISO and clamp again. Use nearest-even for ties. Compensation is additive `k/3` EV. For step `δ=CONTROL_AE_COMPENSATION_STEP>0`, request integer `clamp(round((k/3)/δ),lo,hi)` and display the actual EV. F-numbers scale by `2^(k/6)` ideally. Only request advertised stops.
 - **Required f-number for Shutter Priority at base ISO:** In `S` mode, let `S0 = SENSOR_INFO_SENSITIVITY_RANGE.lower` (base ISO), `t` the user's shutter time, `E` the metered scene `EV_100`, and `c` the EV compensation. Solving the exposure equation for `N` at `ISO = S0`:
   $$N_{\text{req}}(t) = \sqrt{\,t \cdot 2^{\,E - c} \cdot \frac{S_0}{100}\,}$$
 - **Stop selection over `LENS_INFO_AVAILABLE_APERTURES`:** Sort available stops ascending `A = {N_1 < N_2 < ... < N_m}` (smallest f-number = widest). If `m <= 1`, assist is disabled. With assist in `AUTO`:
@@ -609,16 +569,21 @@ else:                 // fr < fg
   - Else if `N_req <= N_m`: select `N* = min { N_i ∈ A : N_i >= N_req }` (stop down just enough that base-ISO exposure does not overexpose).
   - Else (`N_req > N_m`): select `N* = N_m` (smallest aperture) and flag an overexposure warning; even at base ISO the selected shutter would overexpose (`AccentAmber` on `AP`/`EV`).
 - **Auto ISO implied by selection:** From the same exposure equation:
-  $$S_{\text{req}} = \operatorname{clamp}\!\left(S_0 \left(\frac{N^*}{N_{\text{req}}}\right)^2,\ S_{\min},\ S_{\max}\right)$$
-  then snap to the 1/3 EV grid (§9.8 step-quantization) and clamp to `SENSOR_INFO_SENSITIVITY_RANGE`. If `S_req > S_max`, clamp to `S_max` and flag an exposure-bound warning; if computed `S_req < S_min`, clamp and flag overexposure. `ExposureController` writes `SENSOR_SENSITIVITY` and `LENS_APERTURE` under `CONTROL_AE_MODE = OFF` for the S-mode loop; `LENS_APERTURE` is included only when `m > 1`.
+  `S_raw = S0·(N*/N_req)²`. Detect underexposure above `S_max` and overexposure below `S_min` **before** snapping and clamping. At high demand (e.g. ISO >400 at the current stop), open to the widest feasible stop. The smallest f-number satisfying the base-ISO bound already minimizes required ISO. Never force a wider stop that would overexpose at minimum ISO. Use `CONTROL_AE_MODE=OFF` in S, send shutter time and sensitivity together, and send aperture only with multiple stops.
 - **Manual override:** The `AP` chip offers `AUTO` plus the raw hardware stops `A`. Selecting a stop stores `manualN`; `ApertureAdvisor` then skips steering and `ExposureController` uses `manualN` (with the same `S_req` equation and warnings). Returning to `AUTO` resumes automatic selection; `P` mode does not send `LENS_APERTURE` (automatic), and `M` mode uses the manual stop only. Fixed-aperture devices never expose `AP` or send `LENS_APERTURE`.
-- **Sanity check example:** `E = 3`, `c = 0`, `t = 1/30 s`, `S0 = 100`, `A = {1.8, 2.8}`: `N_req = sqrt((1/30) · 8) ≈ 0.516 <= 1.8` -> select widest `f/1.8`, `S_req = 100 · (1.8/0.516)^2 ≈ 1217` -> snap to 1/3 EV grid (ISO ~1250) within range. With `E = 12`, `t = 1/2 s`, `N_req = sqrt(0.5 · 4096) ≈ 45.25 > 2.8` -> select `f/2.8`, ISO clamps to base (`S_req < 100`) and overexposure warning shows.
+- **Fixtures:** At 1/30 s, E=3, c=0, ISO floor 100, f/1.8 needs ISO 1215 (third-stop request 1270). At 1/2 s and E=12, `N_req=45.254834`, so f/2.8 still overexposes at ISO 100. At fixed shutter and ISO, f/1.4 → f/4 gains `2 log2(4/1.4)=3.029146346` EV. Reversing reduces required ISO by `400/49=8.163265306` before limits.
+
+### 9.9 Verification boundaries and platform sources
+
+Use [Camera2 results](https://developer.android.com/reference/android/hardware/camera2/CaptureResult), [characteristics](https://developer.android.com/reference/android/hardware/camera2/CameraCharacteristics), [LensShadingMap](https://developer.android.com/reference/android/hardware/camera2/params/LensShadingMap) and [Getreuer's MHC filters](https://www.ipol.im/pub/art/2011/g_mhcd/) for §§9.1–9.3. Use [ICC Bradford coefficients](https://www.color.org/chadtag/) for §9.4.
+
+Binary64 acceptance uses absolute error ≤1e−6 unless stricter below. Check affine interior reconstruction, flat guided fields and identity cubes below 1e−12, zero strip discontinuity, and log-step sides below 0.05 and above 3.95. Generate synthetic camera neutrals at 2500..9000 K every 100 K plus 2856 and 6504 K with nonidentity calibration, then test both paths at `L=0.18,0.5,1,1.5,2` before tone mapping. Retain separate device gates for f32 cancellation, half-float rounding, encoded pixel tolerance, off-locus illuminants, clipped color charts and visual skin/foliage review. Numerical self-consistency alone cannot establish sensor accuracy.
 
 ---
 
 ## 10. Scope Additions — Behavioral Contracts & Acceptance
 
-This section defines the behavior of the seven v1.2 scope additions. UI details live in `UI_SPEC.md`; module/test wiring lives in `IMPLEMENTATION_PLAN.md`.
+This section defines the behavior of the seven v1.3 scope additions. UI details live in `UI_SPEC.md`; module/test wiring lives in `IMPLEMENTATION_PLAN.md`.
 
 ### 10.1 RAW-Only (Skip GPU Grade) Toggle — Phase 1
 - **Control:** The seam pill capture-format chip (`RAW+JPG` / `RAW-ONLY`) and the Quick Settings `Capture Format` switch both toggle the capture mode; the choice persists across restarts. Default is `RAW+JPG`.
@@ -646,7 +611,7 @@ This section defines the behavior of the seven v1.2 scope additions. UI details 
 
 ### 10.5 User `.cube` 3D LUT Import — Phase 2
 - **Import flow:** Quick Settings `User LUTs` (and the Look sheet) -> `Import .cube` launches the system `ACTION_OPEN_DOCUMENT` picker with MIME `*/*` and validates extension/content in `CubeLutParser` (per §9.7). Parsing runs on `Dispatchers.IO` with the 16 MiB cap; success shows title, lattice size, and `Use` action; failure shows the exact validation reason and leaves existing LUT/active selection intact. Imported files are stored atomically in `context.filesDir/luts/` (max 8 LUTs); no broad storage permission is requested.
-- **Selection & intensity:** The Look sheet lists built-in looks (`NEUT`, `CHRM`, `MONO`) and imported User LUTs (radio selection). Selecting a User LUT activates it as the final grade stage; the `Look Intensity` slider (0%–100%, 1% steps, default 100%, tabular value) sets `μ`; both selection and intensity persist. Deleting the active LUT falls back to no User LUT + base look; deletion requires confirmation and plays `frmln_discard`. A `LUT` suffix indicator on the seam pill (`NEUT + LUT`) shows an active User LUT.
+- **Selection & intensity:** The Look sheet lists built-in looks (`NEUT`, `CHRM`, `MONO`) and imported User LUTs (radio selection). Selecting a User LUT activates it as the final grade stage; the `Look Intensity` slider (0%–100%, 1% steps, default 100%, tabular value) sets `μ`; both selection and intensity persist. Deleting the active LUT falls back to no User LUT + base look; deletion requires confirmation and plays `frmln_discard`. A `LUT` suffix indicator on the seam pill (`<base> + LUT`) shows an active User LUT.
 - **Rendering & provenance:** `grade.wgsl` evaluates the LUT with the tetrahedral 4-fetch formula in the encoded sRGB domain and blends by `μ`; preview uses the same lattice/domain; the `.dng` is never modified by LUTs; the JPEG C2PA manifest records `frmln.lut` + `frmln.lutMix` per §9.7.
 - **Acceptance:** `CubeLutParserTest` (R-fastest ordering with an asymmetric test lattice, `17^3/33^3/65^3` accepted, invalid size/1D/truncated/NaN/domain/bounds/oversize rejected atomically, title sanitization, 8-LUT quota), `TetrahedralLutTest` (identity exactness at `000`/`111` and on the neutral axis; shared-face continuity; affine-LUT exactness vs analytical), `GpuSelfTest` LUT vector, end-to-end JPEG checks at intensity 0/50/100% and C2PA manifest parameter assertions.
 
@@ -659,10 +624,10 @@ This section defines the behavior of the seven v1.2 scope additions. UI details 
 
 ### 10.7 Multi-Frame Capture Modes — Phase 3
 - **AEB (`-1 / 0 / +1 EV` RAW burst):** Toggle in Quick Settings (`AEB 3-Frame Bracket`). When armed, one shutter press runs three sequential captures through the single-flight coordinator at offsets `{-1, 0, +1}` EV relative to the base exposure, producing three full output sets (each DNG + JPEG in `RAW+JPG`, or three DNGs in `RAW-ONLY`). Base exposure/key rules:
-  - `P` (AE ON): per-frame `CONTROL_AE_EXPOSURE_COMPENSATION = clamp(base + offset, compensation range)` when both ±1 EV steps are representable; otherwise fall back to manual shutter/ISO offsets below.
+  - `P` (AE ON) uses `baseIndex + round(offset/δ)` only when both ±1 EV targets are exactly representable and in range. Unlock AE for compensation, wait for the matching settled result, and restore the previous state afterward. Otherwise use manual offsets when supported. Report unavailable if neither path is feasible.
   - `S`: scale shutter time `t_offset = t · 2^{offset}`, snapped to `SENSOR_INFO_EXPOSURE_TIME_RANGE`; if clamped, apply any remaining EV to auto ISO; if still outside range, clamp and mark the frame's actual offset (warning chip/diagnostic).
   - `M`: scale shutter `t_offset = t · 2^{offset}` clamped to range; remaining EV applied to ISO within `[S_min, S_max]`; else clamp and record the nominal offset (`-1`, `0`, or `+1`) in the C2PA `frmln.aeb` parameter while logging the achieved actual offset in the capture diagnostic.
-  - Branch A runs for every frame; Branch B is scheduled per frame per capture mode; frames are published sequentially. Precapture runs once before frame `-1`, then frames `0` and `+1` reuse the locked AE/AF state (AE OFF/manual offsets; AF locks are re-triggered if AF mode auto requires, reusing the same focus region).
+  - Run precapture once, hold focus and aperture when supported, and follow the mode-specific AE rules above. Publish each DNG sequentially, scheduling development only for paired output. Record achieved offset as `EV_base−EV_frame` from matching results.
   - Filenames share a base timestamp with suffixes `_AEB-1`, `_AEB0`, `_AEB+1` (e.g., `FRMLN_261229_143502_AEB-1.dng/.jpg`); gallery pairs each suffix stem and shows an `AEB` pill on each tile. A `CANCEL` chip visible during the burst aborts remaining frames and keeps completed frames; a mid-burst error keeps completed frames, reports the failure, and resets to idle. Turning `AEB` off mid-burst stops remaining frames after current. C2PA manifests follow §4.5 with `frmln.aeb` parameter.
-- **Intervalometer:** Configuration sheet in Quick Settings: `Interval` integer seconds `1–3600` (default 5 s), `Shots` integer count `1–999` (default 10), `Start` / `Stop`. While armed/running, firing follows `t_n = t0 + n · interval` on `SystemClock.elapsedRealtime()`; each shot executes the full current still pipeline (respecting exposure mode, look, ratio, RAW-Only, User LUT, aperture assist). If the pipeline is busy at `t_n`, the shot fires immediately on the next IDLE and the subsequent schedule is shifted by the observed delay (no overlapping captures, no dropped shots). Status chip shows `INT 5s · 03/10` with countdown ring around the shutter and a `Stop` action; screen stays on (`FLAG_KEEP_SCREEN_ON`). `Stop`, `onPause`/background, screen-off, or camera disconnect cancels the sequence immediately, preserves completed captures, and clears armed state (no background foreground service in v1.2). `AEB` and `Intervalometer` are mutually exclusive: arming one disarms the other; both use the single-flight capture lock.
+- **Intervalometer:** Configuration sheet in Quick Settings: `Interval` integer seconds `1–3600` (default 5 s), `Shots` integer count `1–999` (default 10), `Start` / `Stop`. While armed/running, firing follows `t_n = t0 + n · interval` on `SystemClock.elapsedRealtime()`; each shot executes the full current still pipeline (respecting exposure mode, look, ratio, RAW-Only, User LUT, aperture assist). If the pipeline is busy at `t_n`, the shot fires immediately on the next IDLE and the subsequent schedule is shifted by the observed delay (no overlapping captures, no dropped shots). Status chip shows `INT 5s · 03/10` with countdown ring around the shutter and a `Stop` action; screen stays on (`FLAG_KEEP_SCREEN_ON`). `Stop`, `onPause`/background, screen-off, or camera disconnect cancels the sequence immediately, preserves completed captures, and clears armed state (no background foreground service in v1.3). `AEB` and `Intervalometer` are mutually exclusive: arming one disarms the other; both use the single-flight capture lock.
 - **Acceptance:** `MultiFrameControllerTest` (AEB offset math and clamping per P/S/M, filename suffixes, cancel/partial-results, single precapture, RAW-Only compatibility) and `IntervalometerTest` (fake clock: drift-corrected schedule, busy-delay shift, completion progress state, cancel/background, mutual exclusion). On-device verification: AEB bracket exposures within `±0.05 EV` of targets (where hardware permits), 10-shot interval run at 5 s has zero overlaps and ≤ 50 ms jitter.
