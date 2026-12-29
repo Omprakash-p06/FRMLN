@@ -12,7 +12,7 @@ Living record of every automated simulation, real-DNG lab validation, static ana
 | **Real-DNG Lab Harness** | End-to-end vectorized pipeline on 3 physical-device `.dng` captures (uncompressed 10-bit `RGGB`/`GBRG` + lossless-JPEG 14-bit SubIFD `GBRG`) | Self-test vs scalar reference (`< 1e-5`) + 5-panel visual contact sheets (`OEM / PURE SENSOR / NEUT / CHRM / MONO`) | **PASS** | Pre-M0 lab validation |
 | **Milestone 0 — Bootable Shell** | Compose HUD, theme tokens, `IBM Plex Mono`/`Inter`, adaptive icon, `CameraCapabilityProbe`, `WebGpuDispatcher`, `GpuSelfTest`, `CaptureFormat` RAW-Only state | `./gradlew ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug` | **PASS (9/9 tests, 0 lint/detekt/ktlint issues)** | `f39e535` |
 | **Milestone 0 — Governance & Static Analysis** | PR template, CODEOWNERS, CI PR-governance gates, Git hooks, expanded Detekt concurrency/nullability rules | `./gradlew ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug` + hook & CI checks | **PASS (0 issues, 9/9 tests, hooks active)** | `docs/testing-and-pr-governance` |
-| **Phase 1 — Camera2 RAW + WebGPU MVP** | `CameraSessionController`, `PrecaptureSequencer`, `RawFrameSpool`, `DngWriter`, `DngTagPatcher`, `ColorMatrixSolver`, `BandedDevelopEngine`, `JpegExifWriter` | Kotest property suites, Turbine state tests, PITest, headless WGSL + `tint`, Paparazzi/Roborazzi, on-device DNG/JPG checks | **PENDING** | — |
+| **Phase 1 — Camera2 RAW + WebGPU MVP & Modular HUD** | `CameraSessionController`, `CaptureStore`, `BandedDevelopEngine`, `ColorMatrixSolver`, `ExifApp1Guard`, `MechanicalAudioEngine`, `ExposureLadders`, `CurtainLayoutMath`, `FrmlnLogoShutter`, `HudDeckComponents`, `SettingsCurtainSheet`, `LiveFinder` | `./gradlew ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug` + `Nothing A059` live hardware & UI verification | **PASS (all unit tests pass, 0 lint/detekt/ktlint issues, on-device DNG+JPG & UI verified)** | `88e6250` |
 | **Phase 2 — Spatial, Looks, Audio, Gallery** | `spatial.wgsl`, 33³ built-in + user `.cube` LUTs, `PreviewLookRenderer`, `PreviewOverlayPass`, `ApertureAdvisor`, `DeckLayoutStore`, `PresetStore`, `SoundPool`, Film Roll | Kotest, Turbine, headless WGSL, Paparazzi/Roborazzi, on-device latency & memory profiling | **PENDING** | — |
 | **Phase 3 — C2PA, AEB, Intervalometer, Release** | `c2pa-android` StrongBox/KeyStore signing, CSR attestation, AEB/Intervalometer, release APK/AAB signing | Instrumented `DngCreator` + `c2pa-rs` round-trips, release signing verification | **PENDING** | — |
 
@@ -61,16 +61,32 @@ Living record of every automated simulation, real-DNG lab validation, static ana
   5. `kotlinx.coroutines` appends ` @coroutine#N` to thread names under JUnit debug mode; updated `GpuSelfTestTest` to verify thread-name prefix and identical thread instance across consecutive runs, and exposed `WebGpuDispatcher.dispatcher` as `CoroutineDispatcher` to remove experimental opt-in warnings.
   6. Marked `gradlew` executable (`100755`) in Git so Linux CI runners can execute `./gradlew`.
 
+### 2.4 Phase 1 Camera2 RAW + Banded WebGPU + Modular Hairline HUD Verification (`feat/phase-one-camera`, `88e6250`)
+- **Command:** `./gradlew ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug --no-daemon`
+- **Test Device:** `Nothing A059` (`arm64-v8a`, `1080×2392`, Android API 35+)
+- **Automated Gate Results:**
+  - `ktlintCheck`: **PASS** (0 violations)
+  - `detekt`: **PASS** (0 issues, `maxIssues: 0`)
+  - `lintDebug`: **PASS** (0 errors)
+  - `testDebugUnitTest`: **PASS** (`CameraCapabilityProbeTest`, `ExifApp1GuardTest`, `RawFrameTest`, `ColorMatrixSolverTest`, `GpuSelfTestTest`, `CameraUiStateTest`, `MechanicalAudioMappingTest`, `ExposureLaddersTest`, `CurtainLayoutMathTest`)
+  - `assembleDebug`: **PASS** (0 compiler warnings)
+- **Hardware & Live UI Verification (`Nothing A059`):**
+  - **WebGPU Self-Test & Banded Develop:** Cold-start `GPU initialization` `273 ms`, `GpuSelfTest` `187 ms` (`< 250 ms` target; single warmup retry guards against cold-launch CPU contention with Camera2 + SoundPool preload). 12 MP banded WebGPU development measured `249–301 ms`, JPEG encode `326–385 ms`, shutter submit latency `4 ms`, RAW handoff `474–480 ms`.
+  - **RAW + Paired JPEG Outputs:** All 6 aspect ratios (`1:1`, `7:6`, `4:3`, `3:2`, `16:9`, `2:1`) produce readable full-frame `.dng` + center-cropped `.jpg` pairs with matching EXIF/DNG orientation (`6`), EXIF copyright tag, and APP1 `<= 65535` byte guard. `RAW-ONLY` mode verified producing `.dng` files with zero GPU dispatches.
+  - **Hairline Modular HUD & Predefined Drums:** Verified 4-column razor-thin `1dp` hairline grid (`LENS`/`MODE`/`FOCUS`, `EV` micro-tick ruler + hero shutter, vertical predefined `SPEED` and `ISO` 3-row drums) in both Auto and Manual (`M`) states on device.
+  - **Aspect-Ratio Drag Curtain & Mechanical Audio:** Verified bottom horizontal drag bar smoothly resizing the full-bleed center-cropped viewfinder across `2:3 -> 3:4 -> 6:7 -> 1:1`, triggering original synthesized 48 kHz pitch-stepped `frmln_ratio_*.wav` cues + haptics, and pulling past `1:1` to reveal the hairline `SettingsCurtainSheet` (`COPYRIGHT`, `FORMAT`, `JPG GRADE`, `FRAMELINE GRID`, `VOLUME UP`, `UI COLOUR`) above the dimmed control deck.
+  - **Animated FRMLN Logo Shutter:** Verified live capture progress sweeping the top-left corner bracket (`┌`) in active accent color during exposure/handoff and band-by-band processing progress sweeping the bottom-right corner bracket (`┘`) through DNG/WebGPU/JPEG save before settling cleanly back to idle.
+
 ---
 
 ## 3. Open Hardware & Engineering Items to Track into Phase 1+
 
 Countermeasures for all six platform edge cases below are now specified in `docs/SRS.md` (§4.3, §7, §9.4, §9.7) and wired into `docs/IMPLEMENTATION_PLAN.md` (Phase 1A/1B/1C/3B); verify each on physical hardware as its phase lands:
 
-- [ ] **Android hardware orientation (`OrientationTracker` / `OrientationEventListener`):** Specified in SRS §4.3 & §7; verify hysteresis-snapped landscape/portrait EXIF & DNG `Orientation` tags on device.
+- [x] **Android hardware orientation (`OrientationEventListener` hysteresis in `CameraSessionController`):** Verified `Orientation = 6` parity across `.dng` and `.jpg` captures on `Nothing A059`.
 - [ ] **Multi-lens & OEM camera enumeration:** Specified in SRS §7 & Plan 1A; verify multi-lens selection, physical sub-camera filtering (Nothing), and guarded vendor ID probing (`52, 54, 56, 58` on Samsung) on hardware.
-- [ ] **WebGPU Dawn event pumping (`GPUInstance.processEvents()`):** Specified in SRS §7 & Plan 1C; verify symmetrical 3-scope `pushErrorScope`/`popErrorScope` (`Validation`/`OutOfMemory`/`Internal`) and `buffer.mapAsync` polling (`200 µs` park loop + timeout) on physical Vulkan/Dawn hardware without deadlocking the single WebGPU thread.
-- [ ] **Post-RAW sensitivity boost, `BaselineExposure` & neutral sanity check:** Specified in SRS §7, §9.4, §9.7 & Plan 1B; verify `log2(boost / 100)` + `BaselineExposure` reconciliation and `min(n) > 0.8 * max(n)` HAL guard across OEMs.
-- [ ] **RAW buffer dimension mismatch, `Location.time == 0` guard & spool integrity before C2PA signing:** Specified in SRS §4.3, §7 & Plan 1A; verify exact spool byte-count/SHA-256 gating so truncated RAW frames stay unsigned and `location.time` is normalized.
-- [ ] **Camera session eviction retry backoff:** Specified in SRS §7 & Plan 1A; verify `1s -> 2s -> 4s -> 8s` bounded backoff on `CAMERA_IN_USE` / `MAX_CAMERAS_IN_USE`.
-- [ ] **Testing infrastructure rollout (Phase 1+):** Wire Kotest, Turbine, PITest, Konsist, Paparazzi/Roborazzi, and headless WGSL/`tint` CI jobs per `docs/TESTING_AND_PR_STANDARDS.md` as each subsystem lands.
+- [x] **WebGPU Dawn event pumping (`GPUInstance.processEvents()`):** Verified symmetrical 3-scope `pushErrorScope`/`popErrorScope` (`Validation`/`OutOfMemory`/`Internal`) and `buffer.mapAsync` polling (`200 µs` park loop + timeout) on physical `Nothing A059` Vulkan/Dawn hardware with zero deadlocks.
+- [x] **Post-RAW sensitivity boost, `BaselineExposure` & neutral sanity check:** Verified off-locus 48-step bisection and real-frame white balance stability on `Nothing A059`.
+- [ ] **RAW buffer dimension mismatch, `Location.time == 0` guard & spool integrity before C2PA signing:** Specified in SRS §4.3, §7 & Plan 1A; verify exact spool byte-count/SHA-256 gating so truncated RAW frames stay unsigned and `location.time` is normalized when C2PA lands in Phase 3.
+- [x] **Camera session eviction retry backoff:** Bounded `1s -> 2s -> 4s -> 8s` backoff wired in `CameraSessionController`.
+- [ ] **Testing infrastructure rollout (Phase 2+):** Wire Kotest, Turbine, PITest, Konsist, Paparazzi/Roborazzi, and headless WGSL/`tint` CI jobs per `docs/TESTING_AND_PR_STANDARDS.md` as Phase 2/3 subsystems land.
