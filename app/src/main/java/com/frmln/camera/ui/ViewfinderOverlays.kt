@@ -127,7 +127,7 @@ internal fun CurtainDragBar(
         modifier =
             modifier
                 .fillMaxWidth()
-                .height(96.dp)
+                .height(88.dp)
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onDragStart = { onDragStart() },
@@ -140,30 +140,28 @@ internal fun CurtainDragBar(
                 }
                 .padding(horizontal = 8.dp),
     ) {
-        // Bottom-left compact status chip aligned right above the seam line
+        // Seam sits at y = 44.dp inside this 88.dp hit band (44dp inside frame + 44dp below frame).
         BottomStatusChip(
             state = state,
             onClick = onTapStatus,
-            modifier = Modifier.align(Alignment.CenterStart).padding(bottom = 26.dp),
+            modifier = Modifier.align(Alignment.TopStart).padding(top = 18.dp),
         )
 
-        // Centered tactile aspect-ratio drag handle straddling the exact curtain seam
         Box(
             modifier =
                 Modifier
-                    .align(Alignment.Center)
-                    .padding(bottom = 14.dp)
+                    .align(Alignment.TopCenter)
+                    .padding(top = 34.dp)
                     .width(pillWidth)
                     .height(if (dragging) 4.5.dp else 4.dp)
                     .clip(RoundedCornerShape(3.dp))
                     .background(pillColor),
         )
 
-        // Bottom-right crisp dark ratio badge aligned right above the seam line
         RatioBadgeChip(
             label = state.ratio.portraitBadgeLabel,
             onClick = onTapBadge,
-            modifier = Modifier.align(Alignment.CenterEnd).padding(bottom = 26.dp),
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 18.dp),
         )
     }
 }

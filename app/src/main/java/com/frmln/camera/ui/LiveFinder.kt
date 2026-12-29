@@ -185,9 +185,8 @@ internal fun LiveFinder(
                         val renderedH =
                             max(curtainHeight.value, CurtainLayoutMath.minDragHeightPx(bounds.widthPx))
                                 .coerceAtMost(bounds.maxHeightPx)
-                        val barHalfPx = with(density) { 48.dp.roundToPx() }
-                        val maxOffset = (bounds.maxHeightPx.roundToInt() - barHalfPx * 2).coerceAtLeast(0)
-                        IntOffset(0, (renderedH.roundToInt() - barHalfPx).coerceIn(0, maxOffset))
+                        val seamAnchorPx = with(density) { 44.dp.roundToPx() }
+                        IntOffset(0, (renderedH.roundToInt() - seamAnchorPx).coerceAtLeast(0))
                     },
         )
     }
