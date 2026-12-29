@@ -131,7 +131,7 @@ internal fun LiveFinder(
 ) {
     val scope = rememberCoroutineScope()
     val view = LocalView.current
-    val targetHeight = CurtainLayoutMath.heightForRatio(state.ratio, bounds.widthPx, bounds.maxHeightPx)
+    val targetHeight = bounds.widthPx * state.ratio.portraitHeightRatio
     val curtainHeight = remember { Animatable(targetHeight) }
     var dragging by remember { mutableStateOf(false) }
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
@@ -271,7 +271,7 @@ private fun updateCurtainDrag(
     scope: CoroutineScope,
 ) {
     val minH = CurtainLayoutMath.minDragHeightPx(bounds.widthPx)
-    val nextH = (curtainHeight.value + dy).coerceIn(minH, bounds.maxHeightPx)
+    val nextH = (curtainHeight.value + dy).coerceIn(minH, bounds.widthPx * 2f)
     scope.launch { curtainHeight.snapTo(nextH) }
     val live = CurtainLayoutMath.liveDetentRatio(nextH, bounds.widthPx, bounds.maxHeightPx)
     if (live != null && live != currentRatio) {
@@ -294,7 +294,7 @@ private fun settleCurtainDrag(
         }
         is CurtainSnap.Ratio -> {
             vm.setRatio(snap.ratio)
-            val snapHeight = CurtainLayoutMath.heightForRatio(snap.ratio, bounds.widthPx, bounds.maxHeightPx)
+            val snapHeight = bounds.widthPx * snap.ratio.portraitHeightRatio
             scope.launch {
                 curtainHeight.animateTo(snapHeight, spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMedium))
             }

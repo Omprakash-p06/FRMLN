@@ -87,7 +87,6 @@ internal fun SettingsCurtainSheet(
             HorizontalHairline()
             GeoRow(vm, state)
             Choice("User LUT") { vm.panel("LUT") }
-            GridSectionRow(state.gridEnabled, accent, vm::toggleGrid)
             HorizontalHairline()
             SettingsOptionRow(
                 title = "VOLUME UP",
@@ -281,23 +280,6 @@ private fun LookSectionRow(
         selectedIndex = LookId.entries.indexOf(selected),
         accent = accent,
         onSelectIndex = { idx -> onSelect(LookId.entries[idx]) },
-    )
-}
-
-@Composable
-private fun GridSectionRow(
-    enabled: Boolean,
-    accent: Color,
-    onToggle: () -> Unit,
-) {
-    SettingsOptionRow(
-        title = "FRAMELINE GRID",
-        options = listOf("OFF", "3×3"),
-        selectedIndex = if (enabled) 1 else 0,
-        accent = accent,
-        onSelectIndex = { idx ->
-            if ((idx == 1) != enabled) onToggle()
-        },
     )
 }
 
