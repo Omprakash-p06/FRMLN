@@ -193,7 +193,7 @@ private fun ViewfinderCenterMark(
     val gpuLabel =
         when (val gpu = state.gpuState) {
             GpuState.Unknown, GpuState.Testing -> "GPU INIT"
-            is GpuState.Ready -> "GPU GATE READY · ${gpu.selfTestElapsedMs}ms"
+            is GpuState.Ready -> "${gpu.detail} · ${gpu.selfTestElapsedMs}ms"
             is GpuState.Unavailable -> "GPU UNAVAILABLE · RAW ONLY"
         }
     Column(

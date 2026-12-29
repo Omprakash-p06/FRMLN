@@ -260,6 +260,19 @@ Every formula and decision tree in SRS §9 has exactly one owner module and a ma
 
 ---
 
+## RC5 GPU hardening (planned, separate PR)
+
+Keep the RC4 pixel checks authoritative. Adapter limits only rule out infeasible dispatches. Preserve the completed DNG even when grading, JPEG encoding or signing fails.
+
+1. **Adaptive bands and pressure handling.** Add a GpuResourceManager on the single WebGPU dispatcher. Try 256, 192, 128, 64 and 32 rows in descending order. Treat Android available RAM minus at least 64 MiB as a heuristic. Estimate bytes from the actual live allocations for each path, including row padding, halos, upload, scratch, readback, LUTs, bitmap and encoder overhead. Avoid counting aliased buffers twice. Calibrate headroom against measured peak RSS and PSS on real captures including high resolution and repeated shots.
+   - Defer pressure cleanup until active work and readbacks drain. On allocation failure or device loss invalidate the renderer verdict, release failed resources, recreate and pixel-test, then retry once at a smaller size capped at 128 rows. At the minimum or on retry failure, use a bounded CPU renderer with the same color, JPEG and signing checks. Report partial success if only RAW survives.
+2. **Compatibility cache.** Key by GPU model, driver version, shader content hash, app version code, OS build fingerprint and GPU runtime version. Reprobe on any change, incomplete identity, memory failure or device loss. Provide a manual GPU retest in Settings. Verify gray, CFA, tone samples and strip boundaries before enabling a newly selected renderer.
+3. **Idle eviction.** After 30 seconds in background, release idle resources. Cancel on foreground return. Serialize teardown and recreation on the GPU dispatcher and reject stale scheduled work with a generation token.
+
+Release gates include fault injection, cache invalidation, rapid background/foreground races during readback, signed CPU output parity, RAW survival and measured latency and memory. Test on Nothing hardware plus two to three other phones covering Adreno and Mali before promoting RC5.
+
+---
+
 ## Release Signing & Environment Setup
 
 ### Local keystore (outside Git)

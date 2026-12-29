@@ -12,6 +12,7 @@ import androidx.webgpu.GPUAdapter
 import androidx.webgpu.GPUBindGroupDescriptor
 import androidx.webgpu.GPUBindGroupEntry
 import androidx.webgpu.GPUBufferDescriptor
+import androidx.webgpu.GPUCommandEncoder
 import androidx.webgpu.GPUComputePipelineDescriptor
 import androidx.webgpu.GPUComputeState
 import androidx.webgpu.GPUDevice
@@ -34,7 +35,7 @@ import kotlin.math.abs
 import kotlin.math.min
 
 @Suppress("MagicNumber")
-class BandedDevelopEngine(context: Context) : AutoCloseable {
+class BandedDevelopEngine(context: Context, val portable: Boolean = false) : AutoCloseable {
     private val direct = Executor { it.run() }
     private val instance: GPUInstance
     private val adapter: GPUAdapter
@@ -121,23 +122,29 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
         }
     }
 
-    private val pipeline =
+    private val stages = if (portable) listOf("calibrate", "filterBand", "finishBand") else listOf("main")
+    private val shaders =
+        listOf("develop", "tone", "grade") +
+            if (portable) listOf("portable") else listOf("spatial", "tiled")
+    private val pipelines =
         checked {
             val source =
-                listOf("develop", "spatial", "grade").joinToString("\n") {
+                shaders.joinToString("\n") {
                     context.assets.open("shaders/$it.wgsl").bufferedReader().use { reader -> reader.readText() }
                 }
             val descriptor =
                 GPUShaderModuleDescriptor.Builder().setShaderSourceWGSL(
                     GPUShaderSourceWGSL(source),
                 ).build()
-            device.createShaderModule(descriptor).use {
-                val compute = GPUComputeState.Builder(it).setEntryPoint("main").build()
-                device.createComputePipeline(GPUComputePipelineDescriptor.Builder(compute).build())
+            device.createShaderModule(descriptor).use { module ->
+                stages.map { stage ->
+                    val compute = GPUComputeState.Builder(module).setEntryPoint(stage).build()
+                    device.createComputePipeline(GPUComputePipelineDescriptor.Builder(compute).build())
+                }
             }
         }
     private val queue = device.getQueue()
-    private val layout = pipeline.getBindGroupLayout(0)
+    private val layouts = pipelines.map { it.getBindGroupLayout(0) }
 
     private fun buffer(
         flags: Int,
@@ -147,7 +154,7 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
     private fun bytes(n: Int) = ByteBuffer.allocateDirect(n).order(ByteOrder.LITTLE_ENDIAN)
 
     private inner class Bands(val width: Int, val params: FloatArray) : AutoCloseable {
-        val bandRows = if (width >= 2048 && width <= 5000)192 else 64
+        val bandRows = if (!portable && width in 2048..5000) 192 else 64
         val input = bytes(width * (bandRows + 20) * 2)
         private var uploaded = false
         private val header = bytes(40 * 4)
@@ -157,17 +164,29 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
         val config = buffer(BufferUsage.Storage or BufferUsage.CopyDst, constants.capacity())
         val output = buffer(BufferUsage.Storage or BufferUsage.CopySrc, size)
         val read = buffer(BufferUsage.MapRead or BufferUsage.CopyDst, size)
-        val group =
-            device.createBindGroup(
-                GPUBindGroupDescriptor.Builder(layout).setEntries(
-                    arrayOf(raw, config, output).mapIndexed {
-                            i,
-                            b,
-                        ->
-                        GPUBindGroupEntry.Builder(i).setBuffer(b).build()
-                    }.toTypedArray(),
-                ).build(),
-            )
+        private val scratch =
+            if (portable) {
+                listOf(
+                    buffer(BufferUsage.Storage or BufferUsage.CopySrc, width * (bandRows + 16) * 16),
+                    buffer(BufferUsage.Storage, (width + 8) * (bandRows + 8) * 24),
+                )
+            } else {
+                emptyList()
+            }
+        private val chain = listOf(raw) + scratch + output
+        private val groups =
+            layouts.mapIndexed { index, layout ->
+                device.createBindGroup(
+                    GPUBindGroupDescriptor.Builder(layout).setEntries(
+                        arrayOf(chain[index], config, chain[index + 1]).mapIndexed {
+                                i,
+                                b,
+                            ->
+                            GPUBindGroupEntry.Builder(i).setBuffer(b).build()
+                        }.toTypedArray(),
+                    ).build(),
+                )
+            }
 
         fun load(
             io: RandomAccessFile,
@@ -217,6 +236,26 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
             params[39] = 0f
         }
 
+        private fun dispatch(
+            encoder: GPUCommandEncoder,
+            rows: Int,
+            sampling: Boolean,
+        ) {
+            val count = if (sampling) 1 else pipelines.size
+            for (stage in 0 until count) {
+                val x = if (sampling) (width + 15) / 16 else width + if (stage == 1) 8 else 0
+                val y = if (sampling) (rows + 15) / 16 else rows + 16 - stage * 8
+                val dispatchX = if (portable) (x + 7) / 8 else (width + 15) / 16
+                val dispatchY = if (portable) (y + 7) / 8 else (rows + 15) / 16
+                encoder.beginComputePass().use {
+                    it.setPipeline(pipelines[stage])
+                    it.setBindGroup(0, groups[stage])
+                    it.dispatchWorkgroups(dispatchX, dispatchY)
+                    it.end()
+                }
+            }
+        }
+
         fun execute(
             y: Int,
             rows: Int,
@@ -228,7 +267,7 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
             val sampling = params[39] > 0
             val groupsX = (width + 15) / 16
             val groupsY = (rows + 15) / 16
-            val length = if (sampling)groupsX * groupsY * 4L else width * rows * 4L
+            val length = if (sampling) groupsX * groupsY * 4L else width * rows * 4L
             if (!uploaded) {
                 constants.asFloatBuffer().put(params)
                 queue.writeBuffer(config, 0, constants)
@@ -241,13 +280,10 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
             queue.writeBuffer(raw, 0, input)
 
             device.createCommandEncoder().use { encoder ->
-                encoder.beginComputePass().use {
-                    it.setPipeline(pipeline)
-                    it.setBindGroup(0, group)
-                    it.dispatchWorkgroups(groupsX, groupsY)
-                    it.end()
-                }
-                encoder.copyBufferToBuffer(output, 0, read, 0, length)
+                dispatch(encoder, rows, sampling)
+                // Anchor sampling stops after calibration, before the final output pass.
+                val source = if (sampling) chain[1] else output
+                encoder.copyBufferToBuffer(source, 0, read, 0, length)
                 encoder.finish().use { queue.submit(arrayOf(it)) }
             }
             waitFor<Unit> { read.mapAsync(MapMode.Read, 0, length, direct, it) }
@@ -259,8 +295,8 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
         }
 
         override fun close() {
-            group.close()
-            listOf(read, output, config, raw).forEach {
+            groups.forEach { it.close() }
+            (scratch + listOf(read, output, config, raw)).forEach {
                 it.destroy()
                 it.close()
             }
@@ -285,6 +321,12 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
                             if (i % 64 >= 32 && site == pattern) 350 else 180
                         }
                     bands.input.asShortBuffer().put(mosaic)
+                    p[39] = 1f
+                    bands.execute(0, 16) { data ->
+                        val anchor = data.order(ByteOrder.LITTLE_ENDIAN).getFloat(0)
+                        check(kotlin.math.abs(anchor - 0.18f) < 0.001f) { "anchor $anchor CFA$pattern" }
+                    }
+                    p[39] = 0f
                     bands.execute(0, 16) { data ->
                         repeat(1024) { index ->
                             val b = data.get().toInt() and 255
@@ -293,7 +335,7 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
                             check(data.get().toInt() == -1)
                             if (index % 64 < 26) {
                                 check(b in 114..122 && g in 114..122 && r in 114..122) {
-                                    "GPU gray mismatch ($r,$g,$b)"
+                                    "gray $r/$g/$b CFA$pattern pixel $index"
                                 }
                             }
                             if (index % 64 >= 34) check(r > b && r > g) { "GPU CFA mismatch" }
@@ -347,9 +389,9 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
     }
 
     override fun close() {
-        layout.close()
+        layouts.forEach { it.close() }
         queue.close()
-        pipeline.close()
+        pipelines.forEach { it.close() }
         device.destroy()
         device.close()
         adapter.close()
