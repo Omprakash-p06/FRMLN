@@ -105,7 +105,8 @@ internal class CameraSessionController(
         previewSize = size.width to size.height
         android.util.Log.i(
             "FRMLN",
-            "Preview stream ${size.width}x${size.height} (raw ${dimensions.first}x${dimensions.second})",
+            "Camera id=${caps.cameraId} (${caps.focalLengthLabel}) OIS=${caps.supportsOpticalStabilization} " +
+                "Preview ${size.width}x${size.height} RAW ${dimensions.first}x${dimensions.second}",
         )
         texture.setDefaultBufferSize(size.width, size.height)
         preview = Surface(texture)
@@ -184,7 +185,9 @@ internal class CameraSessionController(
         val type = if (still) CameraDevice.TEMPLATE_STILL_CAPTURE else CameraDevice.TEMPLATE_PREVIEW
         return checkNotNull(device).createCaptureRequest(type).apply {
             addTarget(if (still) checkNotNull(reader).surface else preview)
+            set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
             set(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE, 1)
+            applyStabilization()
             val controls = shot?.state ?: state
             val manual = controls.focus >= 0
             set(
@@ -204,6 +207,21 @@ internal class CameraSessionController(
                 set(CaptureRequest.CONTROL_AWB_MODE, controls.wb)
             }
             expose(controls)
+        }
+    }
+
+    private fun CaptureRequest.Builder.applyStabilization() {
+        val oisModes = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+        if (oisModes?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON) == true) {
+            set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
+        }
+        val eisModes = c.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+        if (eisModes?.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF) == true) {
+            set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+        }
+        val antiBanding = c.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES)
+        if (antiBanding?.contains(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO) == true) {
+            set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO)
         }
     }
 

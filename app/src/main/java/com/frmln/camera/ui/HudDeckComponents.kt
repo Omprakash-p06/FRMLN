@@ -168,8 +168,12 @@ private fun LensCell(
     val clickMod =
         if (ctx.enabled) {
             Modifier.clickable {
-                ctx.actions.vm.panel("AP")
-                ctx.actions.vm.playCue(MechanicalCue.MODULE_CLICK)
+                if (ctx.state.lenses.size > 1) {
+                    ctx.actions.vm.cycleLens()
+                } else {
+                    ctx.actions.vm.panel("AP")
+                    ctx.actions.vm.playCue(MechanicalCue.MODULE_CLICK)
+                }
                 HapticFeedbackController.moduleClick(view)
             }
         } else {
@@ -177,7 +181,14 @@ private fun LensCell(
         }
 
     GridCellBox(
-        spec = GridCellSpec(lensTitle, FrmlnColors.TextPrimary, false, ctx.accent, "Lens $focalRaw"),
+        spec =
+            GridCellSpec(
+                label = lensTitle,
+                labelColor = FrmlnColors.TextPrimary,
+                showAccentDot = ctx.state.lenses.size > 1,
+                accent = ctx.accent,
+                description = "Lens $focalRaw",
+            ),
         modifier = modifier.then(clickMod),
     ) {
         Text(

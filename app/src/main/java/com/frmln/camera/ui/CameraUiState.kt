@@ -121,6 +121,7 @@ sealed interface PermissionState {
 data class CameraUiState(
     val permissionState: PermissionState = PermissionState.Checking,
     val capabilities: CameraCapabilities? = null,
+    val lenses: List<CameraCapabilities> = emptyList(),
     val rawUnsupportedMessage: String? = null,
     val gpuState: GpuState = GpuState.Unknown,
     val mode: CameraMode = CameraMode.P,

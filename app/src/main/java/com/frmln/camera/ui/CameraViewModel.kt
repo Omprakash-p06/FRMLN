@@ -133,12 +133,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             ),
         )
     private var controller: CameraSessionController? = null
+    private var activeTexture: SurfaceTexture? = null
     private val store = CaptureStore(application, webGpuDispatcher.dispatcher)
     private val io = CoroutineScope(Dispatchers.IO)
 
     fun clearNotice() {
         _uiState.update { state ->
-            val transient = state.notice.endsWith("saved") || state.notice.startsWith("Switch MODE")
+            val transient =
+                state.notice.endsWith("saved") ||
+                    state.notice.startsWith("Switch MODE") ||
+                    state.notice.startsWith("LENS ")
             if (transient) state.copy(notice = "") else state
         }
     }
@@ -177,7 +181,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun attach(texture: SurfaceTexture) {
-        detach()
+        activeTexture = texture
+        detach(keepTexture = true)
         val state = _uiState.value
         location.refresh(state.geo)
         if (state.capabilities?.largestRawSize == null) return
@@ -207,11 +212,40 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             }.also { it.start(texture) }
     }
 
-    fun detach() {
+    fun detach(keepTexture: Boolean = false) {
+        if (!keepTexture) activeTexture = null
         location.refresh(false)
         controller?.close()
         controller = null
         _uiState.update { it.copy(busy = false) }
+    }
+
+    fun cycleLens() {
+        val state = _uiState.value
+        if (state.busy || state.lenses.size <= 1) return
+        val currentIdx = state.lenses.indexOfFirst { it.cameraId == state.capabilities?.cameraId }.coerceAtLeast(0)
+        val nextLens = state.lenses[(currentIdx + 1) % state.lenses.size]
+        selectLens(nextLens)
+    }
+
+    fun selectLens(lens: com.frmln.camera.camera.CameraCapabilities) {
+        val state = _uiState.value
+        if (state.busy || state.capabilities?.cameraId == lens.cameraId) return
+        prefs.edit { putString("lens_id", lens.cameraId) }
+        _uiState.update {
+            it.copy(
+                capabilities = lens,
+                focus = -1f,
+                focusDisplay = "AUTO",
+                evIndex = 0,
+                evDisplay = "0",
+                stop = 0,
+                autoStop = true,
+                notice = "LENS ${lens.focalLengthLabel.uppercase()}",
+            )
+        }
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+        activeTexture?.let { attach(it) }
     }
 
     fun focus(
@@ -316,9 +350,19 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun probeCameraCapabilities(cameraManager: CameraManager) {
         when (val result = CameraCapabilityProbe.probe(cameraManager)) {
             is CameraProbeResult.Ready -> {
+                val savedLensId = prefs.getString("lens_id", null)
+                val chosen =
+                    result.availableLenses.firstOrNull { it.cameraId == savedLensId }
+                        ?: result.capabilities
+                android.util.Log.i(
+                    "FRMLN",
+                    "Lenses discovered: " +
+                        result.availableLenses.joinToString { "${it.focalLengthLabel}(id=${it.cameraId})" },
+                )
                 _uiState.update { state ->
                     state.copy(
-                        capabilities = result.capabilities,
+                        capabilities = chosen,
+                        lenses = result.availableLenses,
                         rawUnsupportedMessage = null,
                     )
                 }
