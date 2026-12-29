@@ -102,9 +102,12 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
     private fun bytes(n: Int) = ByteBuffer.allocateDirect(n).order(ByteOrder.LITTLE_ENDIAN)
 
     private inner class Bands(val width: Int, val params: FloatArray) : AutoCloseable {
-        val input = bytes(width * 84 * 2)
+        val bandRows = if (width >= 2048 && width <= 5000)192 else 64
+        val input = bytes(width * (bandRows + 20) * 2)
+        private var uploaded = false
+        private val header = bytes(40 * 4)
         val constants = bytes(params.size * 4)
-        val size = width * 64 * 4
+        val size = width * bandRows * 4
         val raw = buffer(BufferUsage.Storage or BufferUsage.CopyDst, input.capacity())
         val config = buffer(BufferUsage.Storage or BufferUsage.CopyDst, constants.capacity())
         val output = buffer(BufferUsage.Storage or BufferUsage.CopySrc, size)
@@ -129,6 +132,12 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
             height: Int,
         ) {
             input.clear()
+            if (y >= 10 && y + count + 10 <= height) {
+                io.seek((y - 10) * width * 2L)
+                input.limit((count + 20) * width * 2)
+                while (input.hasRemaining())check(io.channel.read(input) > 0)
+                return
+            }
             repeat(count + 20) { index ->
                 val line = abs(y + index - 10)
                 io.seek(min(line, 2 * height - 2 - line) * width * 2L)
@@ -146,14 +155,14 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
             params[38] = height.toFloat()
             params[39] = 1f
             val samples = ArrayList<Float>()
-            for (y in 0 until height step 64) {
-                val count = min(64, height - y)
+            for (y in 0 until height step bandRows) {
+                val count = min(bandRows, height - y)
                 load(io, row, y, count, height)
                 execute(y, count) { bytes ->
                     val values = bytes.order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
                     for (j in 0 until count step 16) {
                         for (x in 0 until width step 16) {
-                            val v = values.get(j * width + x)
+                            val v = values.get((j / 16) * ((width + 15) / 16) + x / 16)
                             if (v.isFinite() && v > 0f)samples.add(v)
                         }
                     }
@@ -171,23 +180,34 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
             params[0] = width.toFloat()
             params[1] = rows.toFloat()
             params[2] = y.toFloat()
-            constants.asFloatBuffer().put(params)
+            val sampling = params[39] > 0
+            val groupsX = if (sampling)(width + 15) / 16 else (width + 7) / 8
+            val groupsY = if (sampling)(rows + 15) / 16 else (rows + 7) / 8
+            val length = if (sampling)groupsX * groupsY * 4L else width * rows * 4L
+            if (!uploaded) {
+                constants.asFloatBuffer().put(params)
+                queue.writeBuffer(config, 0, constants)
+                uploaded = true
+            } else {
+                header.asFloatBuffer().put(params, 0, 40)
+                queue.writeBuffer(config, 0, header)
+            }
             input.rewind()
             queue.writeBuffer(raw, 0, input)
-            queue.writeBuffer(config, 0, constants)
+
             device.createCommandEncoder().use { encoder ->
                 encoder.beginComputePass().use {
                     it.setPipeline(pipeline)
                     it.setBindGroup(0, group)
-                    it.dispatchWorkgroups((width + 7) / 8, (rows + 7) / 8)
+                    it.dispatchWorkgroups(groupsX, groupsY)
                     it.end()
                 }
-                encoder.copyBufferToBuffer(output, 0, read, 0, size.toLong())
+                encoder.copyBufferToBuffer(output, 0, read, 0, length)
                 encoder.finish().use { queue.submit(arrayOf(it)) }
             }
-            waitFor<Unit> { read.mapAsync(MapMode.Read, 0, size.toLong(), direct, it) }
+            waitFor<Unit> { read.mapAsync(MapMode.Read, 0, length, direct, it) }
             try {
-                consume(read.getConstMappedRange())
+                consume(read.getConstMappedRange(0, length))
             } finally {
                 read.unmap()
             }
@@ -253,9 +273,9 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
                 Bands(width, params).use { bands ->
                     val row = ByteArray(width * 2)
                     bands.anchors(io, row, height)
-                    val colors = IntArray(crop.width * 64)
-                    for (top in 0 until crop.height step 64) {
-                        val count = min(64, crop.height - top)
+                    val colors = IntArray(crop.width * bands.bandRows)
+                    for (top in 0 until crop.height step bands.bandRows) {
+                        val count = min(bands.bandRows, crop.height - top)
                         val y = top + crop.y
                         bands.load(io, row, y, count, height)
                         bands.execute(y, count) { data ->

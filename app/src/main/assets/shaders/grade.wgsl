@@ -49,8 +49,8 @@ fn grade(working:vec3f)->vec3f {
 fn main(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_id) local:vec3u) {
  // Sample one calibrated site per 16x16 square during the anchor pass.
  let lane=local.y*8u+local.x;
- let ox=i32(id.x-local.x);
- let oy=i32(id.y-local.y);
+ let ox=i32(id.x-local.x)*select(1,2,p[39]>0);
+ let oy=i32(id.y-local.y)*select(1,2,p[39]>0);
  let sampling=p[39]>0;
  let selected=(ox%16==0 && oy%16==0);
  let samples=select(784u,select(25u,0u,selected),sampling);
@@ -62,7 +62,7 @@ fn main(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_id) lo
  }
  workgroupBarrier();
  if(sampling && selected && lane==0u){
-  pixels[id.y*u32(p[0])+id.x]=bitcast<u32>(dot(develop(10,10,u32(p[3])),luma));
+  pixels[(id.y/8u)*((u32(p[0])+15u)/16u)+id.x/8u]=bitcast<u32>(dot(develop(10,10,u32(p[3])),luma));
  }
  for(var i=lane;i<select(576u,0u,sampling);i+=64u){
   let tx=i32(i%24u)-8;
