@@ -72,6 +72,9 @@ internal class CameraSessionController(
     private var exposure = 10_000_000L
     private var iso = 100
 
+    @Volatile var reading: Pair<Long, Int>? = null
+    private var triggerFrame = Long.MAX_VALUE
+
     fun start(texture: SurfaceTexture) {
         val sizes =
             checkNotNull(c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP))
@@ -177,13 +180,17 @@ internal class CameraSessionController(
         }
     }
 
+    private fun gain(index: Int) = Math.pow(2.0, (index - baseIndex) * (caps.aeCompensationStep ?: 0f).toDouble())
+
+    private var baseIndex = 0
+
     private fun CaptureRequest.Builder.expose(controls: CameraUiState) {
         if (controls.mode == CameraMode.P || !caps.supportsManualSensor) {
             set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, controls.evIndex)
         } else {
             val time = controls.shutter
             val auto =
-                (iso * exposure.toDouble() / time).roundToInt().coerceIn(
+                (iso * exposure.toDouble() / time * gain(controls.evIndex)).roundToInt().coerceIn(
                     checkNotNull(caps.sensitivityRange),
                 )
             set(CaptureRequest.CONTROL_AE_MODE, 0)
@@ -211,10 +218,15 @@ internal class CameraSessionController(
             ) {
                 if (s != session) return
                 if (state.mode == CameraMode.P) {
+                    baseIndex = state.evIndex
                     exposure = r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: exposure
                     iso = r.get(CaptureResult.SENSOR_SENSITIVITY) ?: iso
                 }
-                val ready = shot != null && !fired
+                val time = r.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+                val sensitivity = r.get(CaptureResult.SENSOR_SENSITIVITY)
+                if (time != null && sensitivity != null) reading = time to sensitivity
+                if (q.tag === shot && shot != null) triggerFrame = r.frameNumber
+                val ready = !fired && r.frameNumber >= triggerFrame
                 if (ready && r.get(CaptureResult.CONTROL_AE_STATE) !in listOf(1, 5) &&
                     r.get(CaptureResult.CONTROL_AF_STATE) !in listOf(1, 3)
                 ) {
@@ -270,8 +282,10 @@ internal class CameraSessionController(
             val backend = engine.takeIf { !value.isRawOnly && value.gpuState is GpuState.Ready }
             val pending = CaptureStore.Shot(value, c, tag, dimensions, backend)
             shot = pending
+            triggerFrame = Long.MAX_VALUE
             runCatching {
                 val q = request()
+                q.setTag(pending)
                 if (value.mode == CameraMode.P) q.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, 1)
                 if (value.focus < 0) q.set(CaptureRequest.CONTROL_AF_TRIGGER, 1)
                 session?.capture(q.build(), feedback, handler)
@@ -353,6 +367,7 @@ internal class CameraSessionController(
     private fun reset() {
         result = null
         shot = null
+        triggerFrame = Long.MAX_VALUE
         fired = false
         raw?.delete()
         raw = null

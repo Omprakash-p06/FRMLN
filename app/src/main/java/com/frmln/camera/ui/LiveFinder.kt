@@ -69,6 +69,7 @@ private class Feed(private val vm: CameraViewModel) : TextureView.SurfaceTexture
                 }
                 image.recycle()
                 vm.bins = bins
+                vm.updateMeter()
             }
         }
     }

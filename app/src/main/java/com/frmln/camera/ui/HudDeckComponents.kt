@@ -140,8 +140,8 @@ internal fun ControlDeck(
     actions: HudActions,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(FrmlnDimens.Gutter)) {
-        DeckTopRow(state = state)
-        DeckExposureRow(state = state, onCycleMode = actions.onCycleMode)
+        DeckTopRow(state = state, vm = actions.vm)
+        DeckExposureRow(state = state, vm = actions.vm, onCycleMode = actions.onCycleMode)
         DeckActionRow(
             state = state,
             onToggleGrid = actions.onToggleGrid,
@@ -151,7 +151,10 @@ internal fun ControlDeck(
 }
 
 @Composable
-private fun DeckTopRow(state: CameraUiState) {
+private fun DeckTopRow(
+    state: CameraUiState,
+    vm: CameraViewModel,
+) {
     Row(
         modifier =
             Modifier
@@ -162,10 +165,12 @@ private fun DeckTopRow(state: CameraUiState) {
         ModuleCard(
             spec =
                 ModuleCardSpec(
-                    label = "LENS",
+                    label =
+                        state.capabilities?.availableApertures?.takeIf { it.size > 1 }
+                            ?.let { "AP f/" + it[state.stop] } ?: "LENS",
                     value = state.capabilities?.focalLengthLabel ?: "24mm",
                 ),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).vernier(vm, "LENS"),
         )
         ModuleCard(
             spec =
@@ -175,17 +180,18 @@ private fun DeckTopRow(state: CameraUiState) {
                     valueColor = if (state.mode == CameraMode.M) FrmlnColors.TextSecondary else FrmlnColors.TextPrimary,
                     isHero = true,
                 ),
-            modifier = Modifier.weight(CENTER_COLUMN_WEIGHT),
+            modifier = Modifier.weight(CENTER_COLUMN_WEIGHT).vernier(vm, "EV"),
         )
         ModuleCard(
             spec = ModuleCardSpec(label = "FOCUS", value = state.focusDisplay),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).vernier(vm, "FOCUS"),
         )
     }
 }
 
 @Composable
 private fun DeckExposureRow(
+    vm: CameraViewModel,
     state: CameraUiState,
     onCycleMode: () -> Unit,
 ) {
@@ -214,7 +220,7 @@ private fun DeckExposureRow(
                     valueColor = if (state.mode == CameraMode.P) FrmlnColors.TextMuted else FrmlnColors.TextPrimary,
                     showManualDot = state.mode != CameraMode.P,
                 ),
-            modifier = Modifier.weight(CENTER_COLUMN_WEIGHT),
+            modifier = Modifier.weight(CENTER_COLUMN_WEIGHT).vernier(vm, "SS"),
         )
         ModuleCard(
             spec =
@@ -224,7 +230,7 @@ private fun DeckExposureRow(
                     valueColor = if (state.mode == CameraMode.M) FrmlnColors.TextPrimary else FrmlnColors.TextMuted,
                     showManualDot = state.mode == CameraMode.M,
                 ),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).vernier(vm, "ISO"),
         )
     }
 }

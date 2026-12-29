@@ -38,6 +38,24 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
 
     var bins by mutableStateOf(IntArray(256))
+
+    fun updateMeter() {
+        val (time, iso) = controller?.reading ?: return
+        _uiState.update { s ->
+            when (s.mode) {
+                CameraMode.P ->
+                    s.copy(
+                        shutter = time,
+                        sensitivity = iso,
+                        shutterDisplay = shutterText(time),
+                        isoDisplay = iso.toString(),
+                    )
+                CameraMode.S -> s.copy(sensitivity = iso, isoDisplay = iso.toString())
+                CameraMode.M -> s
+            }
+        }
+    }
+
     var resumed by mutableStateOf(false)
     private val prefs = application.getSharedPreferences("capture", 0)
     private val _uiState =
@@ -153,7 +171,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun cycleMode() {
-        controls(CameraUiReducer.cycleMode(_uiState.value))
+        if (_uiState.value.capabilities?.supportsManualSensor == true) {
+            controls(
+                CameraUiReducer.cycleMode(_uiState.value),
+            )
+        }
     }
 
     fun cycleLook() {
