@@ -162,3 +162,9 @@ Street Mono changed both look and ratio. Long press reassigned GRID to HISTO and
 - Startup tries the tiled renderer first. On failure it tests three independent 8x8 passes with storage buffers and 64-row bands. A second failure keeps JPEG disabled. Logcat tag FRMLN records both outcomes.
 - Run `python tools/verify_gpu.py 0` with numpy and wgpu 0.33, changing the index for each adapter. All 60 comparisons passed across NVIDIA RTX 3050 Laptop and AMD Radeon on Vulkan and D3D12, plus Microsoft Basic Render Driver on D3D12. Tested 66x19 partial groups, four mosaics and radii 2 through 4. Anchor tolerance 1e-6, RGB tolerance one code value.
 - Passed ktlintCheck, detekt, lintDebug and all 50 JVM tests. Debug and instrumentation APKs built successfully. No Android device connected. On the affected phone verify startup mode, capture a JPEG + DNG pair and inspect neutral areas and strip boundaries. Desktop tests do not establish Android performance or driver compatibility.
+
+## 2026-12-30 - RC4 device and release verification
+
+- User confirmed RC4 resolved the reported Nothing Phone (1) failure. The exact driver-level cause remains undetermined.
+- Connected A059, Android 17, isolated RC4 debug application ID and provider authority. All four RenderTest instrumented tests passed (preview, LUT storage, tiled and portable synthetic RAW strips). No personal photos used. No live capture, memory profiling or CPU fallback test in this run. The installed release was left intact.
+- RC3 release run 52602115106 failed at strict bundle verification with exit 4 for the self-signed Android signer. Local RC4 APK and AAB passed scripts/verify-release.sh with a pinned public certificate and temporary trust store. Negative tests rejected an incorrect APK pin and an AAB with an added unsigned entry (exit 16). Hosted verification is separate.
