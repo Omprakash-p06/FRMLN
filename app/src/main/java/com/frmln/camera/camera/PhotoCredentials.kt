@@ -23,7 +23,6 @@ import org.contentauth.c2pa.FileStream
 import org.contentauth.c2pa.KeyStoreSigner
 import org.contentauth.c2pa.Reader
 import org.contentauth.c2pa.SigningAlgorithm
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.math.BigInteger
@@ -34,7 +33,8 @@ import java.util.Date
 
 internal object PhotoCredentials {
     private const val ALIAS = "frmln.photo.v1"
-    private const val DAY = 86400000L
+    private const val DAY = 86_400_000L
+    private const val RENEWAL_WINDOW_DAYS = 10L
     private var expires = 0L
     private var pem = ""
 
@@ -42,15 +42,17 @@ internal object PhotoCredentials {
         val spec =
             KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
                 .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-                .setDigests(KeyProperties.DIGEST_SHA256).setIsStrongBoxBacked(strong).build()
+                .setDigests(KeyProperties.DIGEST_SHA256)
+                .setIsStrongBoxBacked(strong)
+                .build()
         KeyPairGenerator.getInstance("EC", "AndroidKeyStore").apply { initialize(spec) }.generateKeyPair()
     }
 
     private fun certificate(): String {
         val now = System.currentTimeMillis()
-        if (expires > now + 10 * DAY)return pem
+        if (expires > now + RENEWAL_WINDOW_DAYS * DAY && pem.isNotBlank()) return pem
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        if (!store.containsAlias(ALIAS))runCatching { generate(true) }.getOrElse { generate(false) }
+        if (!store.containsAlias(ALIAS)) runCatching { generate(true) }.getOrElse { generate(false) }
         val key = store.getKey(ALIAS, null) as java.security.PrivateKey
         val pub = store.getCertificate(ALIAS).publicKey
         val name = X500Name("CN=FRMLN Local Capture,O=FRMLN")
@@ -58,7 +60,7 @@ internal object PhotoCredentials {
             JcaX509v3CertificateBuilder(
                 name,
                 BigInteger.valueOf(now),
-                Date(now - 60000),
+                Date(now - 60_000L),
                 Date(now + 365 * DAY),
                 name,
                 pub,
@@ -76,47 +78,58 @@ internal object PhotoCredentials {
         return pem
     }
 
-    private fun definition(
-        file: File,
-        s: CameraUiState,
-    ): String {
-        val agent = JSONObject().put("name", "FRMLN").put("version", BuildConfig.VERSION_NAME)
-        val created =
-            JSONObject().put("action", "c2pa.created")
-                .put("digitalSourceType", "http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture")
-        val actions = JSONArray().put(created)
-        if (file.extension == "jpg") {
-            val details = JSONObject().put("frmln.look", s.look.name).put("frmln.ratio", s.ratio.label)
-            if (s.cube != null && s.mix > 0) {
-                details.put(
-                    "frmln.lut",
-                    JSONObject().put("title", s.cube.title).put("sha256", s.lutId),
-                ).put("frmln.lutMix", s.mix)
-            }
-            actions.put(JSONObject().put("action", "c2pa.adjustedColor").put("parameters", details))
-        }
-        val assertion = JSONObject().put("label", "c2pa.actions.v2").put("data", JSONObject().put("actions", actions))
-        return JSONObject().put("claim_generator_info", JSONArray().put(agent)).put("title", file.name)
-            .put("assertions", JSONArray().put(assertion)).toString()
-    }
-
     @Synchronized
     fun sign(
         file: File,
         state: CameraUiState,
+        aebOffset: Int? = null,
+        combinedRawJpg: Boolean = false,
+    ): C2paBadgeStatus {
+        val spec =
+            C2paManifestBuilder.fromState(
+                fileName = file.name,
+                isJpeg = file.extension.equals("jpg", ignoreCase = true),
+                state = state,
+                aebOffset = aebOffset,
+                combinedRawJpg = combinedRawJpg,
+            )
+        return signWithJson(file, C2paManifestBuilder.buildJson(spec))
+    }
+
+    @Synchronized
+    fun signCombinedMaster(
+        file: File,
+        lookName: String,
+        ratioLabel: String,
+    ): C2paBadgeStatus {
+        val spec =
+            C2paManifestBuilder.ManifestSpec(
+                fileName = file.name,
+                isJpeg = true,
+                lookName = lookName,
+                ratioLabel = ratioLabel,
+                combinedRawJpg = true,
+            )
+        return signWithJson(file, C2paManifestBuilder.buildJson(spec))
+    }
+
+    private fun signWithJson(
+        file: File,
+        manifestJson: String,
     ): C2paBadgeStatus {
         val dst = File(file.parentFile, "signed-" + file.name)
         try {
             val cert = certificate()
             val strong = android.os.Build.VERSION.SDK_INT >= 31 && CertificateManager.isKeyStrongBoxBacked(ALIAS)
-            KeyStoreSigner.createSigner(SigningAlgorithm.ES256, cert, ALIAS, null).use { signer ->
-                Builder.fromJson(definition(file, state)).use { builder ->
+            val tsaUrl = BuildConfig.FRMLN_C2PA_TSA_URL.takeIf { it.isNotBlank() }
+            KeyStoreSigner.createSigner(SigningAlgorithm.ES256, cert, ALIAS, tsaUrl).use { signer ->
+                Builder.fromJson(manifestJson).use { builder ->
                     embed(builder, signer, file, dst)
                 }
             }
             check(valid(dst)) { "Invalid signed output" }
             check(dst.renameTo(file))
-            return if (strong)C2paBadgeStatus.STRONGBOX_LOCAL else C2paBadgeStatus.KEYSTORE_LOCAL
+            return if (strong) C2paBadgeStatus.STRONGBOX_LOCAL else C2paBadgeStatus.KEYSTORE_LOCAL
         } finally {
             dst.delete()
         }
@@ -142,4 +155,25 @@ internal object PhotoCredentials {
                 result.has("active_manifest") && result.optString("validation_state") in setOf("Valid", "Trusted")
             }
         }
+
+    /**
+     * Reads the C2PA claim generator + signer common name from a verified file so JPG/DNG pairs
+     * can be confirmed to originate from the same FRMLN signing identity before merging.
+     */
+    fun signerIdentity(file: File): String? =
+        runCatching {
+            FileStream(file, FileStream.Mode.READ).use { input ->
+                Reader.fromStream(file.extension, input).use { reader ->
+                    val root = JSONObject(reader.json())
+                    val state = root.optString("validation_state")
+                    val activeId = root.optString("active_manifest")
+                    if (state !in setOf("Valid", "Trusted") || activeId.isBlank()) return@use null
+                    val manifest = root.optJSONObject("manifests")?.optJSONObject(activeId) ?: return@use null
+                    val sig = manifest.optJSONObject("signature_info")
+                    val issuer = sig?.optString("issuer").orEmpty()
+                    val gen = manifest.optString("claim_generator").ifBlank { "FRMLN" }
+                    "$gen|$issuer"
+                }
+            }
+        }.getOrNull()
 }
