@@ -87,6 +87,13 @@ data class CameraUiState(
     val ratio: FramelineRatio = FramelineRatio.FOUR_THREE,
     val look: LookId = LookId.NEUT,
     val captureFormat: CaptureFormat = CaptureFormat.RAW_JPG,
+    val busy: Boolean = false,
+    val notice: String = "",
+    val evIndex: Int = 0,
+    val focus: Float = -1f,
+    val shutter: Long = 10_000_000L,
+    val sensitivity: Int = 100,
+    val stop: Int = 0,
     val evDisplay: String = "+0.0",
     val shutterDisplay: String = "AUTO",
     val isoDisplay: String = "AUTO",
@@ -106,7 +113,7 @@ data class CameraUiState(
      */
     val isShutterEnabled: Boolean
         get() =
-            permissionState == PermissionState.Granted &&
+            !busy && permissionState == PermissionState.Granted &&
                 capabilities?.supportsRawSensor == true &&
                 rawUnsupportedMessage == null
 

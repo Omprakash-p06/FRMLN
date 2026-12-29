@@ -1,0 +1,394 @@
+@file:Suppress("MagicNumber")
+
+package com.frmln.camera.camera
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.ImageFormat
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureFailure
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.MeteringRectangle
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
+import android.media.ImageReader
+import android.os.Handler
+import android.os.HandlerThread
+import android.view.OrientationEventListener
+import android.view.Surface
+import com.frmln.camera.gpu.GpuState
+import com.frmln.camera.ui.CameraMode
+import com.frmln.camera.ui.CameraUiState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.concurrent.Executor
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+@Suppress("TooManyFunctions")
+internal class CameraSessionController(
+    private val context: Context,
+    private val initial: CameraUiState,
+    private val store: CaptureStore,
+    private val scope: CoroutineScope,
+    private val notify: (String, Boolean) -> Unit,
+) : AutoCloseable {
+    private val thread = HandlerThread("frmln-camera").apply { start() }
+    private val handler = Handler(thread.looper)
+    private val executor = Executor { handler.post(it) }
+    private val manager = checkNotNull(context.getSystemService(CameraManager::class.java))
+    private val caps = checkNotNull(initial.capabilities)
+    private val c = manager.getCameraCharacteristics(caps.cameraId)
+    private val dimensions = checkNotNull(caps.largestRawSize)
+    private var state = initial
+    private var device: CameraDevice? = null
+    private var session: CameraCaptureSession? = null
+    private var reader: ImageReader? = null
+    private lateinit var preview: Surface
+    private var closed = false
+    private var attempts = 0
+    private var degrees = 0
+    private val orientation =
+        object : OrientationEventListener(context) {
+            override fun onOrientationChanged(angle: Int) {
+                if (angle >= 0 && abs((angle - degrees + 540) % 360 - 180) > 55) {
+                    degrees = ((angle + 45) / 90 * 90) % 360
+                }
+            }
+        }
+    private var meter: MeteringRectangle? = null
+    private var shot: CaptureStore.Shot? = null
+    private var result: TotalCaptureResult? = null
+    private var raw: File? = null
+    private var stamp = 0L
+    private var fired = false
+    private var exposure = 10_000_000L
+    private var iso = 100
+
+    fun start(texture: SurfaceTexture) {
+        val sizes =
+            checkNotNull(c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP))
+                .getOutputSizes(SurfaceTexture::class.java)
+        val size =
+            sizes.filter {
+                it.width <= 1920
+            }.minByOrNull { abs(it.width * 3 - it.height * 4) * 10000 - it.width } ?: sizes.last()
+        texture.setDefaultBufferSize(size.width, size.height)
+        preview = Surface(texture)
+        orientation.enable()
+        handler.post { open() }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun open() {
+        if (closed) return
+        runCatching {
+            manager.openCamera(
+                caps.cameraId,
+                executor,
+                object : CameraDevice.StateCallback() {
+                    override fun onOpened(camera: CameraDevice) {
+                        if (closed) {
+                            camera.close()
+                            return
+                        }
+                        device = camera
+                        runCatching { configure(camera) }.onFailure { retry(it) }
+                    }
+
+                    override fun onDisconnected(camera: CameraDevice) {
+                        camera.close()
+                        retry(null)
+                    }
+
+                    override fun onError(
+                        camera: CameraDevice,
+                        error: Int,
+                    ) {
+                        camera.close()
+                        retry(null)
+                    }
+                },
+            )
+        }.onFailure { retry(it) }
+    }
+
+    private fun configure(camera: CameraDevice) {
+        val source = ImageReader.newInstance(dimensions.first, dimensions.second, ImageFormat.RAW_SENSOR, 2)
+        reader = source
+        source.setOnImageAvailableListener({ receive(it) }, handler)
+        val outputs = listOf(preview, source.surface).map { OutputConfiguration(it) }
+        val callback =
+            object : CameraCaptureSession.StateCallback() {
+                override fun onConfigured(active: CameraCaptureSession) {
+                    if (closed || device != camera) {
+                        active.close()
+                        return
+                    }
+                    session = active
+                    repeatPreview()
+                }
+
+                override fun onConfigureFailed(active: CameraCaptureSession) {
+                    retry(null)
+                }
+            }
+        camera.createCaptureSession(
+            SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, executor, callback),
+        )
+    }
+
+    private fun retry(error: Throwable?) {
+        if (closed) return
+        android.util.Log.w("FRMLN", "Session lost", error)
+        release()
+        notify("Camera unavailable", false)
+        if (attempts < 4) handler.postDelayed({ open() }, 1000L shl attempts++)
+    }
+
+    private fun request(still: Boolean = false): CaptureRequest.Builder {
+        val type = if (still) CameraDevice.TEMPLATE_STILL_CAPTURE else CameraDevice.TEMPLATE_PREVIEW
+        return checkNotNull(device).createCaptureRequest(type).apply {
+            addTarget(if (still) checkNotNull(reader).surface else preview)
+            set(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE, 1)
+            val controls = shot?.state ?: state
+            val manual = controls.focus >= 0
+            set(
+                CaptureRequest.CONTROL_AF_MODE,
+                when {
+                    manual -> 0
+                    meter != null -> 1
+                    else -> 4
+                },
+            )
+            if (manual) set(CaptureRequest.LENS_FOCUS_DISTANCE, controls.focus)
+            meter?.let {
+                if (caps.maxAfRegions > 0) set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(it))
+                if (caps.maxAeRegions > 0) set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(it))
+            }
+            expose(controls)
+        }
+    }
+
+    private fun CaptureRequest.Builder.expose(controls: CameraUiState) {
+        if (controls.mode == CameraMode.P || !caps.supportsManualSensor) {
+            set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, controls.evIndex)
+        } else {
+            val time = controls.shutter
+            val auto =
+                (iso * exposure.toDouble() / time).roundToInt().coerceIn(
+                    checkNotNull(caps.sensitivityRange),
+                )
+            set(CaptureRequest.CONTROL_AE_MODE, 0)
+            set(CaptureRequest.SENSOR_EXPOSURE_TIME, time)
+            set(CaptureRequest.SENSOR_FRAME_DURATION, maxOf(time, 33_333_333L))
+            set(
+                CaptureRequest.SENSOR_SENSITIVITY,
+                if (controls.mode == CameraMode.S) auto else controls.sensitivity,
+            )
+            if (caps.hasVariableAperture) {
+                set(
+                    CaptureRequest.LENS_APERTURE,
+                    caps.availableApertures[controls.stop],
+                )
+            }
+        }
+    }
+
+    private val feedback =
+        object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(
+                s: CameraCaptureSession,
+                q: CaptureRequest,
+                r: TotalCaptureResult,
+            ) {
+                if (s != session) return
+                if (state.mode == CameraMode.P) {
+                    exposure = r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: exposure
+                    iso = r.get(CaptureResult.SENSOR_SENSITIVITY) ?: iso
+                }
+                val ready = shot != null && !fired
+                if (ready && r.get(CaptureResult.CONTROL_AE_STATE) !in listOf(1, 5) &&
+                    r.get(CaptureResult.CONTROL_AF_STATE) !in listOf(1, 3)
+                ) {
+                    fire()
+                }
+            }
+        }
+
+    private fun repeatPreview() {
+        runCatching { session?.setRepeatingRequest(request().build(), feedback, handler) }.onFailure { retry(it) }
+    }
+
+    fun update(value: CameraUiState) {
+        handler.post {
+            state = value
+            if (session != null && shot == null) repeatPreview()
+        }
+    }
+
+    fun focus(
+        u: Float,
+        v: Float,
+    ) {
+        handler.post {
+            val a = caps.activeArray ?: return@post
+            if (session == null || shot != null) return@post
+            val side = minOf(a.width, a.height) / 12
+            val x = if (caps.sensorOrientationDeg == 90) v else 1 - v
+            val y = if (caps.sensorOrientationDeg == 90) 1 - u else u
+            meter =
+                MeteringRectangle(
+                    a.left + (x * (a.width - side)).toInt(), a.top + (y * (a.height - side)).toInt(), side, side, 1000,
+                )
+            runCatching {
+                repeatPreview()
+                val q = request().apply { set(CaptureRequest.CONTROL_AF_TRIGGER, 1) }
+                session?.capture(q.build(), feedback, handler)
+            }.onFailure { retry(it) }
+        }
+    }
+
+    fun shoot(
+        value: CameraUiState,
+        engine: com.frmln.camera.gpu.BandedDevelopEngine?,
+    ) {
+        val rotation = (degrees + caps.sensorOrientationDeg) % 360
+        val tag = listOf(1, 6, 3, 8)[rotation / 90]
+        handler.post {
+            if (session == null || shot != null) {
+                notify("Camera busy", false)
+                return@post
+            }
+            val backend = engine.takeIf { !value.isRawOnly && value.gpuState is GpuState.Ready }
+            val pending = CaptureStore.Shot(value, c, tag, dimensions, backend)
+            shot = pending
+            runCatching {
+                val q = request()
+                if (value.mode == CameraMode.P) q.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, 1)
+                if (value.focus < 0) q.set(CaptureRequest.CONTROL_AF_TRIGGER, 1)
+                session?.capture(q.build(), feedback, handler)
+                handler.postDelayed({ if (shot === pending && !fired) fire() }, 1500)
+                handler.postDelayed({ if (shot === pending) fail(null) }, 5000 + value.shutter / 1000000)
+            }.onFailure { fail(it) }
+        }
+    }
+
+    private fun fire() {
+        val pending = shot ?: return
+        fired = true
+        runCatching {
+            session?.capture(
+                request(true).build(),
+                object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(
+                        s: CameraCaptureSession,
+                        q: CaptureRequest,
+                        r: TotalCaptureResult,
+                    ) {
+                        if (shot === pending) {
+                            result = r
+                            joinFrame()
+                        }
+                    }
+
+                    override fun onCaptureFailed(
+                        s: CameraCaptureSession,
+                        q: CaptureRequest,
+                        f: CaptureFailure,
+                    ) {
+                        if (shot === pending) fail(null)
+                    }
+                },
+                handler,
+            )
+        }.onFailure { fail(it) }
+    }
+
+    private fun receive(source: ImageReader) {
+        if (reader !== source) return
+        runCatching {
+            source.acquireNextImage()?.use { image ->
+                if (!fired) return@use
+                val plane = image.planes.single()
+                require(image.format == ImageFormat.RAW_SENSOR && plane.pixelStride == 2)
+                val file = File.createTempFile("frame", ".bin", context.cacheDir)
+                raw = file
+                stamp = image.timestamp
+                spool(plane.buffer, image.width, image.height, plane.rowStride, file)
+            }
+            joinFrame()
+        }.onFailure { fail(it) }
+    }
+
+    @Suppress("ReturnCount")
+    private fun joinFrame() {
+        val frame = raw ?: return
+        val metadata = result ?: return
+        val pending = shot ?: return
+        if (metadata.get(CaptureResult.SENSOR_TIMESTAMP) != stamp) {
+            fail(null)
+            return
+        }
+        raw = null
+        reset()
+        scope.launch {
+            val message =
+                runCatching { store.save(frame, metadata, pending) }.getOrElse {
+                    android.util.Log.e("FRMLN", "Write failed", it)
+                    "Save failed"
+                }
+            frame.delete()
+            notify(message, message.startsWith("DNG"))
+        }
+    }
+
+    private fun reset() {
+        result = null
+        shot = null
+        fired = false
+        raw?.delete()
+        raw = null
+        meter = null
+        if (session != null) {
+            runCatching {
+                val cancel = request().apply { set(CaptureRequest.CONTROL_AF_TRIGGER, 2) }
+                session?.capture(cancel.build(), feedback, handler)
+                repeatPreview()
+            }.onFailure { retry(it) }
+        }
+    }
+
+    private fun fail(error: Throwable?) {
+        android.util.Log.e("FRMLN", "Capture failed", error)
+        reset()
+        notify("Capture failed", false)
+    }
+
+    private fun release() {
+        session?.close()
+        session = null
+        device?.close()
+        device = null
+        reader?.close()
+        reader = null
+        reset()
+    }
+
+    override fun close() {
+        orientation.disable()
+        handler.post {
+            closed = true
+            release()
+            if (::preview.isInitialized) preview.release()
+            thread.quitSafely()
+        }
+    }
+}

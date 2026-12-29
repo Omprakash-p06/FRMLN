@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
                     state = state,
                     actions =
                         HudActions(
+                            vm = viewModel,
                             onRequestPermission = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
                             onOpenSettings = ::openAppSettings,
                             onDismissPermission = ::finish,
@@ -74,11 +75,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        viewModel.resumed = true
         hideSystemBars()
         checkAndSyncCameraPermission(requestIfMissing = false)
     }
 
     override fun onPause() {
+        viewModel.resumed = false
+        viewModel.detach()
         super.onPause()
         pressedKeys.clear()
     }

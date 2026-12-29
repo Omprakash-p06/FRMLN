@@ -43,22 +43,6 @@ private const val VIEWPORT_ASPECT_RATIO = 3f / 4f
 private const val BRACKET_LENGTH_DP = 18f
 private const val BRACKET_STROKE_DP = 2f
 private const val LOGO_SIZE_DP = 44f
-private const val HISTOGRAM_BAR_COUNT = 12
-private val HISTOGRAM_PLACEHOLDER_HEIGHTS =
-    listOf(
-        0.15f,
-        0.28f,
-        0.45f,
-        0.68f,
-        0.85f,
-        0.92f,
-        0.74f,
-        0.60f,
-        0.48f,
-        0.34f,
-        0.22f,
-        0.14f,
-    )
 private const val STATUS_BANNER_ALPHA = 0.16f
 private const val VIEWFINDER_PADDING_DP = 12
 private const val MARK_SPACING_DP = 10
@@ -71,6 +55,7 @@ private const val LOGO_DOT_RADIUS = 0.135f
 private const val HALF = 0.5f
 
 data class HudActions(
+    val vm: CameraViewModel,
     val onRequestPermission: () -> Unit,
     val onOpenSettings: () -> Unit,
     val onDismissPermission: () -> Unit,
@@ -96,7 +81,7 @@ fun PlaceholderHudScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = FrmlnDimens.ScreenHorizontalPadding),
     ) {
-        TelemetryBar(state = state)
+        TelemetryBar(state = state, bins = actions.vm.bins)
 
         Box(
             modifier =
@@ -107,6 +92,7 @@ fun PlaceholderHudScreen(
             contentAlignment = Alignment.Center,
         ) {
             ViewfinderScaffold(
+                vm = actions.vm,
                 state = state,
                 onRequestPermission = actions.onRequestPermission,
                 onOpenSettings = actions.onOpenSettings,
@@ -125,7 +111,10 @@ fun PlaceholderHudScreen(
 }
 
 @Composable
-private fun TelemetryBar(state: CameraUiState) {
+private fun TelemetryBar(
+    state: CameraUiState,
+    bins: IntArray,
+) {
     Row(
         modifier =
             Modifier
@@ -139,7 +128,7 @@ private fun TelemetryBar(state: CameraUiState) {
             text = state.capabilities?.focalLengthLabel ?: "24mm",
             style = FrmlnTextStyles.Telemetry.copy(color = FrmlnColors.TextPrimary),
         )
-        PlaceholderHistogram()
+        Histogram(bins)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -154,19 +143,21 @@ private fun TelemetryBar(state: CameraUiState) {
 }
 
 @Composable
-private fun PlaceholderHistogram() {
+private fun Histogram(bins: IntArray) {
     Canvas(
         modifier =
             Modifier
                 .width(68.dp)
                 .height(16.dp),
     ) {
-        val barWidth = size.width / (HISTOGRAM_BAR_COUNT * 2f)
-        HISTOGRAM_PLACEHOLDER_HEIGHTS.forEachIndexed { index, fraction ->
+        val barWidth = size.width / (bins.size.toFloat())
+        val peak = bins.max().coerceAtLeast(1)
+        bins.forEachIndexed { index, count ->
+            val fraction = count.toFloat() / peak
             val barHeight = size.height * fraction
             drawRect(
                 color = FrmlnColors.TextMuted,
-                topLeft = Offset(x = index * barWidth * 2f, y = size.height - barHeight),
+                topLeft = Offset(x = index * barWidth, y = size.height - barHeight),
                 size = Size(width = barWidth, height = barHeight),
             )
         }
@@ -200,6 +191,7 @@ private fun C2paBadgeChip(status: C2paBadgeStatus) {
 
 @Composable
 private fun ViewfinderScaffold(
+    vm: CameraViewModel,
     state: CameraUiState,
     onRequestPermission: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -229,7 +221,12 @@ private fun ViewfinderScaffold(
                     onOpenSettings = onOpenSettings,
                     onDismissPermission = onDismissPermission,
                 )
-            else -> ViewfinderCenterMark(state = state)
+            else ->
+                if (vm.resumed && state.capabilities?.largestRawSize != null) {
+                    LiveFinder(state, vm)
+                } else {
+                    ViewfinderCenterMark(state = state)
+                }
         }
 
         val bannerMessage = state.rawUnsupportedMessage
