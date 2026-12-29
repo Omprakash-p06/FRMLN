@@ -238,6 +238,14 @@ private fun DrawScope.drawFrmlnLogoShutter(
     val center = Offset(size.width * 0.5f, size.height * 0.5f)
     val discColor = if (spec.enabled) spec.accentColor else FrmlnColors.TextGhost
 
+    // Subtle machined outer bezel ring echoing FRMLN's optical instrument language
+    drawCircle(
+        color = FrmlnColors.GridLine,
+        radius = (size.minDimension * 0.49f),
+        center = center,
+        style = Stroke(width = 1.dp.toPx()),
+    )
+
     // Solid flush circular shutter disc matching the hairline grid aesthetic
     drawCircle(color = discColor, radius = radius, center = center)
 

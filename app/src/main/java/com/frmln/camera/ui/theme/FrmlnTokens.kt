@@ -37,7 +37,10 @@ object FrmlnDimens {
     val MinTouchTarget = 48.dp
     val TelemetryBarHeight = 36.dp
     val SeamPillStripHeight = 36.dp
-    val DeckRowHeight = 66.dp
+    val UtilityRailHeight = 38.dp
+    val DeckInset = 4.dp
+    val DeckCornerRadius = 6.dp
+    val DeckRowHeight = 64.dp
     val DeckActionRowHeight = 96.dp
     val StatusDotSize = 7.dp
     val ActiveDotSize = 5.dp

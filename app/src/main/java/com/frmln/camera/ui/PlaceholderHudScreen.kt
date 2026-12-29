@@ -119,12 +119,12 @@ fun PlaceholderHudScreen(
             }
         }
 
-        ToolStrip(state, actions.vm)
         ControlDeck(
             state = state,
             actions = actions,
             dimmed = state.settingsOpen,
         )
+        InstrumentOverlays(state = state, vm = actions.vm)
     }
 }
 

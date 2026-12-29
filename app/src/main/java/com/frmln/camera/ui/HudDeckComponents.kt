@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,7 +51,8 @@ import com.frmln.camera.ui.theme.FrmlnDimens
 import com.frmln.camera.ui.theme.FrmlnTextStyles
 import kotlinx.coroutines.delay
 
-private const val SHUTTER_COLUMN_WEIGHT = 2f
+private const val SHUTTER_COLUMN_WEIGHT = 1.9f
+private const val LEFT_COLUMN_WEIGHT = 1.05f
 private const val SIDE_COLUMN_WEIGHT = 1f
 private const val DIMMED_DECK_ALPHA = 0.28f
 private const val MODE_HINT_DURATION_MS = 480L
@@ -85,22 +87,28 @@ internal fun ControlDeck(
             accent = Color(state.accentTheme.colorArgb),
             enabled = !dimmed,
         )
-    val totalHeight = FrmlnDimens.DeckRowHeight * 3
+    val deckShape = RoundedCornerShape(FrmlnDimens.DeckCornerRadius)
+    val matrixHeight = FrmlnDimens.DeckRowHeight * 3
 
     Column(
         modifier =
             modifier
                 .fillMaxWidth()
-                .height(totalHeight)
+                .padding(horizontal = FrmlnDimens.DeckInset, vertical = 2.dp)
+                .clip(deckShape)
+                .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, deckShape)
                 .background(FrmlnColors.DeepBlack)
                 .alpha(if (dimmed) DIMMED_DECK_ALPHA else 1f),
     ) {
-        HorizontalHairline()
-        Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
-            LeftUtilityColumn(ctx, Modifier.weight(SIDE_COLUMN_WEIGHT).fillMaxHeight())
+        if (!dimmed) {
+            UtilityRail(s = state, vm = actions.vm, enabled = true)
+            HorizontalHairline()
+        }
+        Row(modifier = Modifier.fillMaxWidth().height(matrixHeight)) {
+            LeftUtilityColumn(ctx, Modifier.weight(LEFT_COLUMN_WEIGHT).fillMaxHeight())
             VerticalHairline()
             Column(modifier = Modifier.weight(SHUTTER_COLUMN_WEIGHT).fillMaxHeight()) {
-                EvCell(ctx, Modifier.weight(1f).fillMaxWidth())
+                EvCell(ctx, Modifier.weight(0.88f).fillMaxWidth())
                 HorizontalHairline()
                 FrmlnLogoShutter(
                     spec =
@@ -112,7 +120,7 @@ internal fun ControlDeck(
                         ),
                     onProgressSettled = ctx.actions.vm::resetProgressIfComplete,
                     onClick = ctx.actions.onShutterPressed,
-                    modifier = Modifier.weight(2f).fillMaxWidth(),
+                    modifier = Modifier.weight(2.12f).fillMaxWidth(),
                 )
             }
             VerticalHairline()
