@@ -1,0 +1,403 @@
+package com.frmln.camera.ui
+
+import android.app.Application
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.edit
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.frmln.camera.audio.MechanicalAudioEngine
+import com.frmln.camera.audio.MechanicalCue
+import com.frmln.camera.camera.CameraCapabilityProbe
+import com.frmln.camera.camera.CameraProbeResult
+import com.frmln.camera.camera.CameraSessionController
+import com.frmln.camera.camera.CaptureStore
+import com.frmln.camera.gpu.BandedDevelopEngine
+import com.frmln.camera.gpu.GpuSelfTest
+import com.frmln.camera.gpu.GpuState
+import com.frmln.camera.gpu.WebGpuDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * Holds [CameraUiState] and owns the [WebGpuDispatcher] and [GpuSelfTest] gate.
+ */
+@Suppress("TooManyFunctions")
+class CameraViewModel(application: Application) : AndroidViewModel(application) {
+    private val webGpuDispatcher = WebGpuDispatcher()
+    private val audioEngine = MechanicalAudioEngine(application)
+    private var engine: BandedDevelopEngine? = null
+    private val gpuSelfTest =
+        GpuSelfTest(webGpuDispatcher.dispatcher) {
+            checkNotNull(engine).verify()
+            GpuSelfTest.BackendProbeOutcome.Passed("RAW shader verified")
+        }
+
+    var bins by mutableStateOf(IntArray(256))
+
+    fun updateMeter() {
+        val (time, iso) = controller?.reading ?: return
+        _uiState.update { s ->
+            when (s.mode) {
+                CameraMode.P ->
+                    s.copy(
+                        shutter = time,
+                        sensitivity = iso,
+                        shutterDisplay = shutterText(time),
+                        isoDisplay = iso.toString(),
+                    )
+                CameraMode.S -> s.copy(sensitivity = iso, isoDisplay = iso.toString())
+                CameraMode.M -> s
+            }
+        }
+    }
+
+    var resumed by mutableStateOf(false)
+    private val prefs = application.getSharedPreferences("capture", 0)
+    private val _uiState =
+        MutableStateFlow(
+            CameraUiState(
+                ratio =
+                    runCatching {
+                        FramelineRatio.valueOf(prefs.getString("ratio", FramelineRatio.THREE_TWO.name) ?: "")
+                    }.getOrDefault(FramelineRatio.THREE_TWO),
+                captureFormat =
+                    runCatching {
+                        CaptureFormat.valueOf(prefs.getString("format", CaptureFormat.RAW_JPG.name) ?: "")
+                    }.getOrDefault(CaptureFormat.RAW_JPG),
+                look =
+                    runCatching {
+                        LookId.valueOf(prefs.getString("look", LookId.NEUT.name) ?: "")
+                    }.getOrDefault(LookId.NEUT),
+                volumeUpFunction =
+                    runCatching {
+                        VolumeUpFunction.valueOf(prefs.getString("vol_up", VolumeUpFunction.SHUTTER.name) ?: "")
+                    }.getOrDefault(VolumeUpFunction.SHUTTER),
+                accentTheme =
+                    runCatching {
+                        UiAccentTheme.valueOf(prefs.getString("accent", UiAccentTheme.ORANGE.name) ?: "")
+                    }.getOrDefault(UiAccentTheme.ORANGE),
+                copyrightLabel =
+                    prefs.getString("copyright", null)
+                        ?: android.os.Build.MODEL.uppercase(java.util.Locale.US),
+            ),
+        )
+    private var controller: CameraSessionController? = null
+    private val store = CaptureStore(application, webGpuDispatcher.dispatcher)
+    private val io = CoroutineScope(Dispatchers.IO)
+
+    fun clearNotice() {
+        _uiState.update { state ->
+            val transient = state.notice.endsWith("saved") || state.notice.startsWith("Switch MODE")
+            if (transient) state.copy(notice = "") else state
+        }
+    }
+
+    fun signalModeLocked(control: String) {
+        val hint =
+            when {
+                control == "ISO" && _uiState.value.mode == CameraMode.S -> "Switch MODE to M for ISO"
+                else -> "Switch MODE from AUTO to adjust $control"
+            }
+        _uiState.update {
+            it.copy(
+                modeHintPulseId = it.modeHintPulseId + 1,
+                notice = hint,
+            )
+        }
+    }
+
+    fun previewDimensions(): Pair<Int, Int>? = controller?.currentPreviewSize()
+
+    fun resetProgressIfComplete() {
+        _uiState.update { state ->
+            if (!state.busy && state.processingProgress >= 1f) {
+                state.copy(captureProgress = 0f, processingProgress = 0f)
+            } else {
+                state
+            }
+        }
+    }
+
+    fun attach(texture: SurfaceTexture) {
+        detach()
+        val state = _uiState.value
+        if (state.capabilities?.largestRawSize == null) return
+        _uiState.update { it.copy(notice = "", captureProgress = 0f, processingProgress = 0f) }
+        controller =
+            CameraSessionController(
+                context = getApplication<Application>(),
+                initial = state,
+                store = store,
+                scope = io,
+                onProgress = { cap, proc ->
+                    _uiState.update {
+                        it.copy(
+                            captureProgress = cap.coerceIn(0f, 1f),
+                            processingProgress = proc.coerceIn(0f, 1f),
+                        )
+                    }
+                },
+            ) { message, saved, busy ->
+                android.util.Log.i("FRMLN", message)
+                _uiState.update {
+                    it.copy(notice = message, busy = busy, rollCount = it.rollCount + if (saved) 1 else 0)
+                }
+            }.also { it.start(texture) }
+    }
+
+    fun detach() {
+        controller?.close()
+        controller = null
+        _uiState.update { it.copy(busy = false) }
+    }
+
+    fun focus(
+        u: Float,
+        v: Float,
+    ) {
+        controller?.focus(u, v)
+    }
+
+    fun controls(value: CameraUiState) {
+        _uiState.value = value
+        controller?.update(value)
+    }
+
+    val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
+
+    init {
+        runGpuSelfTest()
+    }
+
+    fun onPermissionResult(
+        granted: Boolean,
+        permanentlyDenied: Boolean,
+    ) {
+        _uiState.update { state ->
+            state.copy(
+                permissionState =
+                    if (granted) {
+                        PermissionState.Granted
+                    } else {
+                        PermissionState.Denied(permanentlyDenied = permanentlyDenied)
+                    },
+            )
+        }
+    }
+
+    fun probeCameraCapabilities(cameraManager: CameraManager) {
+        when (val result = CameraCapabilityProbe.probe(cameraManager)) {
+            is CameraProbeResult.Ready -> {
+                _uiState.update { state ->
+                    state.copy(
+                        capabilities = result.capabilities,
+                        rawUnsupportedMessage = null,
+                    )
+                }
+            }
+            is CameraProbeResult.RawUnsupported -> {
+                val message =
+                    result.diagnostics.firstOrNull()?.message
+                        ?: "RAW capture is not supported on this device"
+                _uiState.update { state ->
+                    state.copy(capabilities = null, rawUnsupportedMessage = message)
+                }
+            }
+            is CameraProbeResult.ProbeError -> {
+                _uiState.update { state ->
+                    state.copy(capabilities = null, rawUnsupportedMessage = result.message)
+                }
+            }
+        }
+    }
+
+    private fun runGpuSelfTest() {
+        _uiState.update { it.copy(gpuState = GpuState.Testing) }
+        viewModelScope.launch(webGpuDispatcher.dispatcher) {
+            val initStart = System.nanoTime()
+            engine =
+                runCatching { BandedDevelopEngine(getApplication<Application>()) }.getOrElse { problem ->
+                    android.util.Log.e("FRMLN", "GPU startup failed", problem)
+                    _uiState.update { it.copy(gpuState = GpuState.Unavailable("GPU startup failed")) }
+                    return@launch
+                }
+            android.util.Log.i("FRMLN", "GPU initialization ns=" + (System.nanoTime() - initStart))
+            val first = gpuSelfTest.run()
+            val result =
+                if (!first.passed && first.detail.contains("budget")) {
+                    android.util.Log.w("FRMLN", "Cold GPU self-test retrying after warmup: ${first.detail}")
+                    gpuSelfTest.run()
+                } else {
+                    first
+                }
+            android.util.Log.i("FRMLN", result.toString())
+            _uiState.update { it.copy(gpuState = result.gpuState) }
+        }
+    }
+
+    fun playCue(
+        cue: MechanicalCue,
+        boundary: Boolean = false,
+    ) {
+        audioEngine.play(cue, boundary)
+    }
+
+    fun toggleCaptureFormat() {
+        _uiState.update(CameraUiReducer::toggleCaptureFormat)
+        prefs.edit { putString("format", _uiState.value.captureFormat.name) }
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+    }
+
+    fun setCaptureFormat(format: CaptureFormat) {
+        if (_uiState.value.captureFormat == format) return
+        _uiState.update { CameraUiReducer.setCaptureFormat(it, format) }
+        prefs.edit { putString("format", format.name) }
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+    }
+
+    fun cycleMode() {
+        if (_uiState.value.capabilities?.supportsManualSensor == true) {
+            val current = _uiState.value
+            val next = CameraUiReducer.cycleMode(current)
+            val cleaned =
+                if (next.mode == CameraMode.P) {
+                    next.copy(focus = -1f, focusDisplay = "AUTO")
+                } else {
+                    next
+                }
+            controls(cleaned)
+            audioEngine.play(MechanicalCue.MODULE_CLICK)
+        }
+    }
+
+    fun toggleFocusMode() {
+        val state = _uiState.value
+        if (!state.isFocusEditable) {
+            signalModeLocked("FOCUS")
+            return
+        }
+        val limit = state.capabilities?.minFocusDistanceDiopters?.takeIf { it > 0f } ?: return
+        val next =
+            if (state.focus < 0f) {
+                val mid = (limit * MANUAL_FOCUS_SEED_FRACTION).coerceIn(MIN_FOCUS_SEED_DIOPTERS, limit)
+                state.copy(
+                    focus = mid,
+                    focusDisplay = formatFocusMeters(mid),
+                )
+            } else {
+                state.copy(focus = -1f, focusDisplay = "AUTO")
+            }
+        controls(next)
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+    }
+
+    fun cycleLook() {
+        _uiState.update(CameraUiReducer::cycleLook)
+        prefs.edit { putString("look", _uiState.value.look.name) }
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+    }
+
+    fun setLook(look: LookId) {
+        if (_uiState.value.look == look) return
+        _uiState.update { CameraUiReducer.setLook(it, look) }
+        prefs.edit { putString("look", look.name) }
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+    }
+
+    fun stepRatio(delta: Int = 1) {
+        _uiState.update { CameraUiReducer.stepRatio(it, delta) }
+        val ratio = _uiState.value.ratio
+        prefs.edit { putString("ratio", ratio.name) }
+        audioEngine.playRatio(ratio)
+    }
+
+    fun setRatio(ratio: FramelineRatio) {
+        if (_uiState.value.ratio == ratio) return
+        _uiState.update { CameraUiReducer.setRatio(it, ratio) }
+        prefs.edit { putString("ratio", ratio.name) }
+        audioEngine.playRatio(ratio)
+    }
+
+    fun setSettingsOpen(open: Boolean) {
+        if (_uiState.value.settingsOpen == open) return
+        _uiState.update { CameraUiReducer.setSettingsOpen(it, open) }
+        audioEngine.play(MechanicalCue.DRAWER_LATCH)
+    }
+
+    fun setVolumeUpFunction(function: VolumeUpFunction) {
+        if (_uiState.value.volumeUpFunction == function) return
+        _uiState.update { CameraUiReducer.setVolumeUpFunction(it, function) }
+        prefs.edit { putString("vol_up", function.name) }
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+    }
+
+    fun setAccentTheme(theme: UiAccentTheme) {
+        if (_uiState.value.accentTheme == theme) return
+        _uiState.update { CameraUiReducer.setAccentTheme(it, theme) }
+        prefs.edit { putString("accent", theme.name) }
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+    }
+
+    fun setCopyrightLabel(label: String) {
+        val clean = label.trim().take(MAX_COPYRIGHT_LENGTH)
+        _uiState.update { it.copy(copyrightLabel = clean) }
+        prefs.edit { putString("copyright", clean) }
+    }
+
+    fun toggleGrid() {
+        _uiState.update(CameraUiReducer::toggleGrid)
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+    }
+
+    fun onVolumeUpPressed() {
+        when (_uiState.value.volumeUpFunction) {
+            VolumeUpFunction.SHUTTER -> onShutterPressed()
+            VolumeUpFunction.MODE -> cycleMode()
+            VolumeUpFunction.FOCUS -> toggleFocusMode()
+            VolumeUpFunction.RATIO -> stepRatio(1)
+            VolumeUpFunction.LOOK -> cycleLook()
+        }
+    }
+
+    fun onShutterPressed() {
+        val camera = controller ?: return
+        val state = _uiState.value
+        if (state.isShutterEnabled) {
+            audioEngine.play(MechanicalCue.SHUTTER)
+            _uiState.value =
+                state.copy(
+                    busy = true,
+                    notice = "Capturing",
+                    captureProgress = 0.15f,
+                    processingProgress = 0f,
+                    capturePulseId = state.capturePulseId + 1,
+                )
+            camera.shoot(state, engine)
+        }
+    }
+
+    override fun onCleared() {
+        detach()
+        audioEngine.close()
+        super.onCleared()
+        CoroutineScope(webGpuDispatcher.dispatcher).launch {
+            engine?.close()
+            webGpuDispatcher.close()
+        }
+    }
+
+    private companion object {
+        const val MANUAL_FOCUS_SEED_FRACTION = 0.25f
+        const val MIN_FOCUS_SEED_DIOPTERS = 0.2f
+        const val MAX_COPYRIGHT_LENGTH = 48
+    }
+}

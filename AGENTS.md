@@ -10,6 +10,9 @@ Read these before modifying architecture, dependencies, shaders, UI, or signing:
 - `docs/SRS.md` — Complete requirements (v1.3.0), §9 **normative** mathematical/physics pipeline (normalization, lens shading, exact demosaic kernels, dual-illuminant calibration, spatial filters, tetrahedral LUT, exposure/aperture math), §10 scope-additions behavioral contracts (RAW-Only, gestures, deck remap/presets, aperture assist, User LUT, preview overlays, multi-frame), error handling, and signing security model.
 - `docs/IMPLEMENTATION_PLAN.md` — Threading model, Math-to-Module Wiring table, package-level tasks, verification gates, and dual signing architecture.
 - `docs/UI_SPEC.md` — Machined modular HUD, design tokens, mode state machine, compact 3-primitive logo, 6-step ratio math, direct viewfinder gestures, remappable deck/presets, User LUT sheet, overlays, quick settings, vernier physics, and synthesized mechanical audio.
+- `docs/UI_UX_STANDARDS.md` — Mandatory UI/UX engineering and interaction standards (hairline grid cohesion, integrated shutter design, geometric tabular typography, strict mode-lock feedback, system navigation gesture exclusion, coalesced smooth controls, and look traceability).
+- `docs/TESTING_AND_PR_STANDARDS.md` & `CONTRIBUTING.md` — Mandatory 4-pillar automated testing architecture (Kotest + Turbine + PITest, headless WGSL + `tint`, Paparazzi/Roborazzi + instrumented DNG/C2PA round-trips, Konsist + strict Detekt), PR-only merge policy, required test results & UI screenshots, and cyclic commit workflow.
+- `docs/VERIFICATION_LOG.md` — Living record of all executed tests, simulation results, real-DNG lab findings, and open hardware verification items.
 
 ## Git & GitHub Account Policy (Mandatory)
 This machine switches between multiple GitHub accounts. **Every commit, push, PR, and `gh` command for this repository MUST use the personal account `Omprakash-p06` over HTTPS:**
@@ -59,8 +62,16 @@ Treat SRS §§9.1–9.9 as normative. Use Double for the color solver and f32 fo
 - **APK/AAB Signing:** `app/build.gradle.kts` reads gitignored `keystore.properties` or `FRMLN_KEYSTORE_*` env vars pointing to `../_keys/frmln-release.jks`. Never commit keystores, certificates, or passwords; keep debug builds compiling without release credentials.
 - **C2PA Photo Signing:** Use `c2pa-android` (`Builder`, `Signer`, `StrongBoxSigner`, `KeyStoreSigner`, ES256) with claim generator `FRMLN/<versionName>`. JPEG `c2pa.adjustedColor` records `frmln.look`, `frmln.ratio`, and when applicable `frmln.lut` (title + lattice SHA-256), `frmln.lutMix` (integer `0`–`100`), and `frmln.aeb` (`-1`/`0`/`+1`); DNG carries `c2pa.created` only. Surface honest UI badges (`StrongBox Local`, `KeyStore Local`, `C2PA Verified`, `Unsigned`).
 
-### 6. Quality Gates
-Every milestone and PR must pass:
+### 6. Mandatory PR Governance, Cyclic Commits & 4-Pillar Testing (`docs/TESTING_AND_PR_STANDARDS.md`)
+- **PR-Only Rule (Global):** Every commit targeting `main` MUST go through a Pull Request with green CI checks, explicit automated verification results, and screenshots/recordings proving clean working behavior and UI rendering (`.github/PULL_REQUEST_TEMPLATE.md`). Direct pushes to `main` are prohibited (`scripts/git-hooks/pre-push` + branch protection).
+- **Cyclic Atomic Workflow:** Always work on a feature branch in tight verified loops: `change -> test -> commit -> next change -> repeat`. Every commit must follow Conventional Commits (`<type>(<optional-scope>): <imperative subject>`, `<= 72` chars, lowercase, no trailing period), compile, and pass local checks on its own. Keep PRs small (`< 200–400` lines, single responsibility) and enable hooks via `git config core.hooksPath scripts/git-hooks`.
+- **4-Pillar Automated Testing:**
+  1. *JVM Logic & State:* Kotest property-based testing (exposure, lens shading, color math, crop invariants), Cash App Turbine + `kotlinx-coroutines-test` (Camera2 & capture state machines), and PITest mutation testing on core domain packages.
+  2. *GPU & Shaders:* Headless WGSL compute tests (`wgpu-native`/Dawn/SwiftShader) with synthetic 16-bit Bayer patterns across all 4 CFA layouts + static `tint`/`naga` linting in CI.
+  3. *Visual & Hardware Integration:* Paparazzi/Roborazzi JVM golden-frame regression for the Compose HUD under extreme values, plus Android instrumented `DngCreator` + `c2pa-rs` StrongBox/KeyStore round-trips.
+  4. *Architectural & Concurrency Static Analysis:* Konsist AST rules (no `android.*`/Camera2 leaks in pure math/color modules; `AutoCloseable` resource discipline), `ktlintCheck`, Android `lintDebug`, and strict Detekt coroutine/exception/nullability rules (`maxIssues: 0`).
+- **Verification Tracking:** Record all test runs, findings, and resolved defects in `docs/VERIFICATION_LOG.md`.
+- **Required Local & CI Gate:**
 ```bash
-./gradlew ktlintCheck detekt lintDebug testDebugUnitTest
+./gradlew ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug --no-daemon
 ```

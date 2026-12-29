@@ -1,0 +1,250 @@
+package com.frmln.camera.gpu
+
+import android.content.Context
+import android.graphics.Bitmap
+import androidx.core.graphics.createBitmap
+import androidx.webgpu.BufferUsage
+import androidx.webgpu.ErrorFilter
+import androidx.webgpu.GPU
+import androidx.webgpu.GPUAdapter
+import androidx.webgpu.GPUBindGroupDescriptor
+import androidx.webgpu.GPUBindGroupEntry
+import androidx.webgpu.GPUBufferDescriptor
+import androidx.webgpu.GPUComputePipelineDescriptor
+import androidx.webgpu.GPUComputeState
+import androidx.webgpu.GPUDevice
+import androidx.webgpu.GPUInstance
+import androidx.webgpu.GPURequestCallback
+import androidx.webgpu.GPUShaderModuleDescriptor
+import androidx.webgpu.GPUShaderSourceWGSL
+import androidx.webgpu.MapMode
+import com.frmln.camera.camera.Crop
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
+import java.util.concurrent.locks.LockSupport
+import kotlin.math.abs
+import kotlin.math.min
+
+@Suppress("MagicNumber")
+class BandedDevelopEngine(context: Context) : AutoCloseable {
+    private val direct = Executor { it.run() }
+    private val instance: GPUInstance
+    private val adapter: GPUAdapter
+    private val device: GPUDevice
+
+    init {
+        System.loadLibrary("webgpu_c_bundled")
+        instance = GPU.createInstance()
+        adapter = waitFor { instance.requestAdapter(direct, null, it) }
+        device = waitFor { adapter.requestDevice(direct, null, it) }
+    }
+
+    private fun <T> waitFor(start: (GPURequestCallback<T>) -> Unit): T {
+        val result = CompletableFuture<T>()
+        start(
+            object : GPURequestCallback<T> {
+                override fun onResult(value: T) {
+                    result.complete(value)
+                }
+
+                override fun onError(error: Exception) {
+                    result.completeExceptionally(error)
+                }
+            },
+        )
+        val deadline = System.nanoTime() + 3_000_000_000L
+        while (!result.isDone) {
+            check(System.nanoTime() < deadline) { "GPU timeout" }
+            instance.processEvents()
+            LockSupport.parkNanos(200_000)
+        }
+        return result.get()
+    }
+
+    private fun <T> checked(block: () -> T): T {
+        val scopes = listOf(ErrorFilter.Validation, ErrorFilter.OutOfMemory, ErrorFilter.Internal)
+        scopes.forEach(device::pushErrorScope)
+        try {
+            return block()
+        } finally {
+            val errors = scopes.map { runCatching { waitFor<Int> { device.popErrorScope(direct, it) } } }
+            errors.forEach { it.getOrThrow() }
+        }
+    }
+
+    private val pipeline =
+        checked {
+            val source =
+                listOf("develop", "spatial", "grade").joinToString("\n") {
+                    context.assets.open("shaders/$it.wgsl").bufferedReader().use { reader -> reader.readText() }
+                }
+            val descriptor =
+                GPUShaderModuleDescriptor.Builder().setShaderSourceWGSL(
+                    GPUShaderSourceWGSL(source),
+                ).build()
+            device.createShaderModule(descriptor).use {
+                val compute = GPUComputeState.Builder(it).setEntryPoint("main").build()
+                device.createComputePipeline(GPUComputePipelineDescriptor.Builder(compute).build())
+            }
+        }
+    private val queue = device.getQueue()
+    private val layout = pipeline.getBindGroupLayout(0)
+
+    private fun buffer(
+        flags: Int,
+        n: Int,
+    ) = device.createBuffer(GPUBufferDescriptor.Builder(flags, n.toLong()).build())
+
+    private fun bytes(n: Int) = ByteBuffer.allocateDirect(n).order(ByteOrder.LITTLE_ENDIAN)
+
+    private inner class Bands(val width: Int, val params: FloatArray) : AutoCloseable {
+        val input = bytes(width * 68 * 2)
+        val constants = bytes(params.size * 4)
+        val size = width * 64 * 4
+        val raw = buffer(BufferUsage.Storage or BufferUsage.CopyDst, input.capacity())
+        val config = buffer(BufferUsage.Storage or BufferUsage.CopyDst, constants.capacity())
+        val output = buffer(BufferUsage.Storage or BufferUsage.CopySrc, size)
+        val read = buffer(BufferUsage.MapRead or BufferUsage.CopyDst, size)
+        val group =
+            device.createBindGroup(
+                GPUBindGroupDescriptor.Builder(layout).setEntries(
+                    arrayOf(raw, config, output).mapIndexed {
+                            i,
+                            b,
+                        ->
+                        GPUBindGroupEntry.Builder(i).setBuffer(b).build()
+                    }.toTypedArray(),
+                ).build(),
+            )
+
+        fun execute(
+            y: Int,
+            rows: Int,
+            consume: (ByteBuffer) -> Unit,
+        ) {
+            params[0] = width.toFloat()
+            params[1] = rows.toFloat()
+            params[2] = y.toFloat()
+            constants.asFloatBuffer().put(params)
+            input.rewind()
+            queue.writeBuffer(raw, 0, input)
+            queue.writeBuffer(config, 0, constants)
+            device.createCommandEncoder().use { encoder ->
+                encoder.beginComputePass().use {
+                    it.setPipeline(pipeline)
+                    it.setBindGroup(0, group)
+                    it.dispatchWorkgroups((width + 7) / 8, (rows + 7) / 8)
+                    it.end()
+                }
+                encoder.copyBufferToBuffer(output, 0, read, 0, size.toLong())
+                encoder.finish().use { queue.submit(arrayOf(it)) }
+            }
+            waitFor<Unit> { read.mapAsync(MapMode.Read, 0, size.toLong(), direct, it) }
+            try {
+                consume(read.getConstMappedRange())
+            } finally {
+                read.unmap()
+            }
+        }
+
+        override fun close() {
+            group.close()
+            listOf(read, output, config, raw).forEach {
+                it.destroy()
+                it.close()
+            }
+        }
+    }
+
+    fun verify() =
+        checked {
+            val p = FloatArray(36)
+            for (i in listOf(8, 9, 10, 11, 12, 13, 16, 17, 18, 22, 26, 28, 32, 33, 34, 35))p[i] = 1f
+            p[8] = 1000f
+            Bands(64, p).use { bands ->
+                repeat(4) { pattern ->
+                    p[3] = pattern.toFloat()
+                    val mosaic =
+                        ShortArray(64 * 68) { i ->
+                            val site = (i % 2) + 2 * ((i / 64) % 2)
+                            if (i % 64 >= 32 && site == pattern) 350 else 180
+                        }
+                    bands.input.asShortBuffer().put(mosaic)
+                    bands.execute(0, 64) { data ->
+                        repeat(4096) { index ->
+                            val b = data.get().toInt() and 255
+                            val g = data.get().toInt() and 255
+                            val r = data.get().toInt() and 255
+                            check(data.get().toInt() == -1)
+                            if (index % 64 < 30) {
+                                check(listOf(b, g, r).all { abs(it - 118) <= 1 }) { "GPU gray mismatch" }
+                            }
+                            if (index % 64 >= 34) check(r > b && r > g) { "GPU CFA mismatch" }
+                        }
+                    }
+                }
+            }
+        }
+
+    @Suppress("LongParameterList")
+    fun render(
+        file: File,
+        dimensions: Pair<Int, Int>,
+        crop: Crop,
+        params: FloatArray,
+        target: File,
+        onBandProgress: (Float) -> Unit = {},
+    ) = checked {
+        val (width, height) = dimensions
+        val started = android.os.SystemClock.elapsedRealtime()
+        val bitmap = createBitmap(crop.width, crop.height)
+        try {
+            RandomAccessFile(file, "r").use { io ->
+                Bands(width, params).use { bands ->
+                    val row = ByteArray(width * 2)
+                    val colors = IntArray(crop.width * 64)
+                    for (top in 0 until crop.height step 64) {
+                        val count = min(64, crop.height - top)
+                        val y = top + crop.y
+                        bands.input.clear()
+                        repeat(count + 4) { index ->
+                            val line = abs(y + index - 2)
+                            io.seek(min(line, 2 * height - 2 - line) * width * 2L)
+                            io.readFully(row)
+                            bands.input.put(row)
+                        }
+                        bands.execute(y, count) { data ->
+                            val words = data.order(ByteOrder.LITTLE_ENDIAN).asIntBuffer()
+                            repeat(count) { j ->
+                                words.position(j * width + crop.x)
+                                words.get(colors, j * crop.width, crop.width)
+                            }
+                        }
+                        bitmap.setPixels(colors, 0, crop.width, 0, top, crop.width, count)
+                        onBandProgress(((top + count).toFloat() / crop.height).coerceIn(0f, 1f))
+                    }
+                }
+            }
+            val ready = android.os.SystemClock.elapsedRealtime()
+            target.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+            val encoded = android.os.SystemClock.elapsedRealtime()
+            android.util.Log.i("FRMLN", "develop ms=" + (ready - started) + " encode ms=" + (encoded - ready))
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    override fun close() {
+        layout.close()
+        queue.close()
+        pipeline.close()
+        device.destroy()
+        device.close()
+        adapter.close()
+        instance.close()
+    }
+}
