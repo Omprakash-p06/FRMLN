@@ -61,10 +61,14 @@ fn main(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_id) lo
   tile[slot]=sensorAt(min(x,i32(p[0])+9),min(y,i32(p[1])+19));
  }
  workgroupBarrier();
- if(sampling && selected && lane==0u){
-  pixels[(id.y/16u)*((u32(p[0])+15u)/16u)+id.x/16u]=bitcast<u32>(dot(develop(10,10,u32(p[3])),luma));
+ if(sampling){
+  if(selected && lane==0u){
+   pixels[(id.y/16u)*((u32(p[0])+15u)/16u)+id.x/16u]=bitcast<u32>(dot(develop(10,10,u32(p[3])),luma));
+  }
+  return;
  }
- for(var i=lane;i<select(1024u,0u,sampling);i+=256u){
+
+ for(var i=lane;i<1024u;i+=256u){
   let tx=i32(i%32u)-8;
   let ty=i32(i/32u)-8;
   let x=clamp(ox+tx,0,i32(p[0])-1);
@@ -77,17 +81,47 @@ fn main(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_id) lo
   }
  }
  workgroupBarrier();
+
  let r=i32(p[37]);
  let i=(local.y+8u)*32u+local.x+8u;
- var restored=vec3f(0);
- if(!sampling){restored=restore(i,(local.y+2u)*20u+local.x+2u);}
+ let restored=restore(i,(local.y+2u)*20u+local.x+2u);
  workgroupBarrier();
- guided(lane,r,sampling);
- if(sampling){return;}
+
+ // Guided filter passes inlined in main() so all workgroupBarrier() calls are top-level uniform.
+ let invWindow=1.0/f32(2*r+1);
+ for(var j=lane;j<768u;j+=256u){
+  let idx=i32(j/24u)*32+4+i32(j%24u);
+  var s=vec2f(0);
+  for(var x=-r;x<=r;x++){
+   let v=log2(max(working[u32(idx+x)],1e-4));
+   s+=vec2f(v,v*v);
+  }
+  lines[j]=s*invWindow;
+ }
+ workgroupBarrier();
+ for(var j=lane;j<576u;j+=256u){
+  var s=vec2f(0);
+  for(var y=-r;y<=r;y++){s+=lines[u32(i32(j)+96+y*24)];}
+  s*=invWindow;
+  let v=max(s.y-s.x*s.x,0);
+  let a=v/(v+0.01);
+  tile[2u*j]=a;
+  tile[2u*j+1u]=(1-a)*s.x;
+ }
+ workgroupBarrier();
+ for(var j=lane;j<384u;j+=256u){
+  let idx=i32(j/16u)*24+4+i32(j%16u);
+  var s=vec2f(0);
+  for(var x=-r;x<=r;x++){
+   let k=u32(2*(idx+x));
+   s+=vec2f(tile[k],tile[k+1u]);
+  }
+  lines[j]=s*invWindow;
+ }
+ workgroupBarrier();
+
  if(id.x>=u32(p[0])||id.y>=u32(p[1])){return;}
-
  let outputIndex=id.y*u32(p[0])+id.x;
-
  let c=grade(spatial(lane,i,r,restored));
  pixels[outputIndex]=pack4x8unorm(vec4f(userGrade(c).bgr,1));
 }
