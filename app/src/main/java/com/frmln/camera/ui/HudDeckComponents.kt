@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,9 +50,17 @@ import com.frmln.camera.ui.theme.FrmlnDimens
 import com.frmln.camera.ui.theme.FrmlnTextStyles
 import kotlinx.coroutines.delay
 
-private const val SHUTTER_COLUMN_WEIGHT = 1.9f
-private const val LEFT_COLUMN_WEIGHT = 1.05f
-private const val SIDE_COLUMN_WEIGHT = 1f
+internal const val DECK_COL_SPEED_WEIGHT = 1f
+internal const val DECK_COL_ISO_WEIGHT = 1f
+internal const val DECK_COL_SHUTTER_WEIGHT = 2f
+internal const val DECK_COL_UTILITY_WEIGHT = 1f
+internal val DECK_COLUMN_WEIGHTS =
+    listOf(
+        DECK_COL_SPEED_WEIGHT,
+        DECK_COL_ISO_WEIGHT,
+        DECK_COL_SHUTTER_WEIGHT,
+        DECK_COL_UTILITY_WEIGHT,
+    )
 private const val DIMMED_DECK_ALPHA = 0.28f
 private const val MODE_HINT_DURATION_MS = 480L
 
@@ -87,28 +94,27 @@ internal fun ControlDeck(
             accent = Color(state.accentTheme.colorArgb),
             enabled = !dimmed,
         )
-    val deckShape = RoundedCornerShape(FrmlnDimens.DeckCornerRadius)
     val matrixHeight = FrmlnDimens.DeckRowHeight * 3
 
     Column(
         modifier =
             modifier
                 .fillMaxWidth()
-                .padding(horizontal = FrmlnDimens.DeckInset, vertical = 2.dp)
-                .clip(deckShape)
-                .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, deckShape)
                 .background(FrmlnColors.DeepBlack)
                 .alpha(if (dimmed) DIMMED_DECK_ALPHA else 1f),
     ) {
+        HorizontalHairline()
         if (!dimmed) {
             UtilityRail(s = state, vm = actions.vm, enabled = true)
             HorizontalHairline()
         }
         Row(modifier = Modifier.fillMaxWidth().height(matrixHeight)) {
-            LeftUtilityColumn(ctx, Modifier.weight(LEFT_COLUMN_WEIGHT).fillMaxHeight())
+            SpeedDrumColumn(ctx, Modifier.weight(DECK_COL_SPEED_WEIGHT).fillMaxHeight())
             VerticalHairline()
-            Column(modifier = Modifier.weight(SHUTTER_COLUMN_WEIGHT).fillMaxHeight()) {
-                EvCell(ctx, Modifier.weight(0.88f).fillMaxWidth())
+            IsoDrumColumn(ctx, Modifier.weight(DECK_COL_ISO_WEIGHT).fillMaxHeight())
+            VerticalHairline()
+            Column(modifier = Modifier.weight(DECK_COL_SHUTTER_WEIGHT).fillMaxHeight()) {
+                EvCell(ctx, Modifier.weight(1f).fillMaxWidth())
                 HorizontalHairline()
                 FrmlnLogoShutter(
                     spec =
@@ -120,19 +126,17 @@ internal fun ControlDeck(
                         ),
                     onProgressSettled = ctx.actions.vm::resetProgressIfComplete,
                     onClick = ctx.actions.onShutterPressed,
-                    modifier = Modifier.weight(2.12f).fillMaxWidth(),
+                    modifier = Modifier.weight(2f).fillMaxWidth(),
                 )
             }
             VerticalHairline()
-            SpeedDrumColumn(ctx, Modifier.weight(SIDE_COLUMN_WEIGHT).fillMaxHeight())
-            VerticalHairline()
-            IsoDrumColumn(ctx, Modifier.weight(SIDE_COLUMN_WEIGHT).fillMaxHeight())
+            RightUtilityColumn(ctx, Modifier.weight(DECK_COL_UTILITY_WEIGHT).fillMaxHeight())
         }
     }
 }
 
 @Composable
-private fun LeftUtilityColumn(
+private fun RightUtilityColumn(
     ctx: DeckContext,
     modifier: Modifier = Modifier,
 ) {

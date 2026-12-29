@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -241,7 +242,7 @@ private fun RollGridHeader(
 private fun RollEmptyState(modifier: Modifier = Modifier) {
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            FrmlnEmblem(modifier = Modifier.padding(bottom = 4.dp))
+            FrmlnEmblem(modifier = Modifier.padding(bottom = 8.dp).size(44.dp))
             Text(
                 text = "NO CAPTURES YET",
                 style = FrmlnTextStyles.PillLabel.copy(color = FrmlnColors.TextPrimary),

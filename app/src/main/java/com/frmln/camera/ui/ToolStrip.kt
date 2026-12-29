@@ -52,7 +52,7 @@ internal fun UtilityRail(
             modifier
                 .fillMaxWidth()
                 .height(FrmlnDimens.UtilityRailHeight)
-                .background(FrmlnColors.Chassis),
+                .background(FrmlnColors.DeepBlack),
     ) {
         listOf("ROLL", s.deck[0].name, s.deck[1].name, "TOOLS").forEachIndexed { index, name ->
             if (index > 0) VerticalHairline()
@@ -72,42 +72,41 @@ internal fun UtilityRail(
             Box(
                 modifier =
                     Modifier
-                        .weight(1f)
+                        .weight(DECK_COLUMN_WEIGHTS[index])
                         .fillMaxHeight()
-                        .background(if (active) accent.copy(alpha = 0.10f) else FrmlnColors.Chassis)
-                        .then(clickMod),
+                        .background(if (active) accent.copy(alpha = 0.08f) else FrmlnColors.DeepBlack)
+                        .then(clickMod)
+                        .padding(horizontal = 6.dp),
             ) {
-                if (active) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .align(Alignment.TopCenter)
-                                .fillMaxWidth()
-                                .height(2.dp)
-                                .background(accent),
-                    )
-                }
-                Row(
-                    modifier = Modifier.align(Alignment.Center).padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
-                    Text(
-                        text = name,
-                        style =
-                            FrmlnTextStyles.MicroLabel.copy(
-                                fontSize = 9.sp,
-                                color = if (active) accent else FrmlnColors.TextSecondary,
-                            ),
-                        maxLines = 1,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = name,
+                            style =
+                                FrmlnTextStyles.MicroLabel.copy(
+                                    fontSize = 8.5.sp,
+                                    color = if (active) accent else FrmlnColors.TextSecondary,
+                                ),
+                            maxLines = 1,
+                        )
+                        if (active) {
+                            Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(accent))
+                        }
+                    }
                     Text(
                         text = s.caption(name, active, toolsActiveCount),
                         style =
                             FrmlnTextStyles.Telemetry.copy(
                                 fontFamily = SansFamily,
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 fontFeatureSettings = TABULAR_NUMERALS,
                                 color = if (active) FrmlnColors.TextPrimary else FrmlnColors.TextMuted,
                             ),
@@ -367,8 +366,8 @@ private fun CameraUiState.caption(
     active: Boolean,
     toolsActiveCount: Int,
 ) = when (name) {
-    "ROLL" -> if (rollCount > 0) rollCount.toString() else "—"
-    "TOOLS" -> if (toolsActiveCount > 0) "$toolsActiveCount" else "···"
+    "ROLL" -> if (rollCount > 0) rollCount.toString() else "GALLERY"
+    "TOOLS" -> if (toolsActiveCount > 0) "$toolsActiveCount ON" else "MENU"
     "WB" -> WB_SHORT[wb]
     "PRESET" -> recipe?.name ?: "CUST"
     "AP" -> if (autoStop) "AUTO" else "MAN"
