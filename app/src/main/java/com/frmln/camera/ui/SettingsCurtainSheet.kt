@@ -241,7 +241,7 @@ private fun DeveloperCreditFooter(accent: Color) {
                 style = FrmlnTextStyles.MicroLabel.copy(fontSize = 9.sp, color = FrmlnColors.TextMuted),
             )
             Text(
-                text = "OM PRAKASH",
+                text = "OMPRAKASH PANDA",
                 fontFamily = SansFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 11.sp,
