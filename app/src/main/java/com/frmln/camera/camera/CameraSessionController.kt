@@ -90,7 +90,7 @@ internal class CameraSessionController(
                 .getOutputSizes(SurfaceTexture::class.java)
         val size =
             sizes.filter {
-                it.width <= 1920
+                it.width <= 1080
             }.minByOrNull { abs(it.width * 3 - it.height * 4) * 10000 - it.width } ?: sizes.last()
         previewSize = size.width to size.height
         texture.setDefaultBufferSize(size.width, size.height)
@@ -186,7 +186,9 @@ internal class CameraSessionController(
                 if (caps.maxAfRegions > 0) set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(it))
                 if (caps.maxAeRegions > 0) set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(it))
             }
-            set(CaptureRequest.CONTROL_AWB_MODE, controls.wb)
+            if (c.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)?.contains(controls.wb) == true) {
+                set(CaptureRequest.CONTROL_AWB_MODE, controls.wb)
+            }
             expose(controls)
         }
     }

@@ -163,7 +163,7 @@ internal fun LiveFinder(
                     }
                 },
     ) {
-        PreviewTextureLayer(feed = feed)
+        PreviewTextureLayer(feed, state)
         ViewfinderGuidesCanvas(
             state.ratio,
             state.gridEnabled,
@@ -232,7 +232,10 @@ private fun rememberShutterFlashAlpha(pulseId: Int): Float {
 }
 
 @Composable
-private fun PreviewTextureLayer(feed: PreviewFeed) {
+private fun PreviewTextureLayer(
+    feed: PreviewFeed,
+    state: CameraUiState,
+) {
     AndroidView(
         factory = { ctx ->
             TextureView(ctx).apply {
@@ -240,7 +243,19 @@ private fun PreviewTextureLayer(feed: PreviewFeed) {
                 feed.view = this
             }
         },
-        update = { tv -> feed.applyCenterCrop(tv.width, tv.height) },
+        update = { tv ->
+            feed.applyCenterCrop(tv.width, tv.height)
+            if (android.os.Build.VERSION.SDK_INT >= 33 && tv.tag != false) {
+                runCatching {
+                    val grade = tv.tag as? PreviewGrade ?: PreviewGrade(tv).also { tv.tag = it }
+                    grade.apply(tv, state)
+                }.onFailure {
+                    tv.tag = false
+                    tv.setRenderEffect(null)
+                    android.util.Log.w("FRMLN", "Preview effect unavailable", it)
+                }
+            }
+        },
         modifier = Modifier.fillMaxSize(),
     )
 }
