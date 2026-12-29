@@ -4,7 +4,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
-private const val SELF_TEST_BUDGET_MS = 250L
+private const val SELF_TEST_BUDGET_MS = 1500L
 private const val REFERENCE_BLACK_LEVEL = 64f
 private const val REFERENCE_WHITE_LEVEL = 1023f
 private const val REFERENCE_TOLERANCE = 1e-5f

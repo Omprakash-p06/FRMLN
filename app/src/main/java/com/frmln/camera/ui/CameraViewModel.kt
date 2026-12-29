@@ -422,7 +422,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             engine =
                 runCatching { BandedDevelopEngine(getApplication<Application>()) }.getOrElse { problem ->
                     android.util.Log.e("FRMLN", "GPU startup failed", problem)
-                    _uiState.update { it.copy(gpuState = GpuState.Unavailable("GPU startup failed")) }
+                    val detail = problem.message?.take(MAX_GPU_ERROR_LENGTH) ?: problem::class.java.simpleName
+                    _uiState.update { it.copy(gpuState = GpuState.Unavailable(detail)) }
                     return@launch
                 }
             android.util.Log.i("FRMLN", "GPU initialization ns=" + (System.nanoTime() - initStart))
@@ -640,5 +641,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         const val MANUAL_FOCUS_SEED_FRACTION = 0.25f
         const val MIN_FOCUS_SEED_DIOPTERS = 0.2f
         const val MAX_COPYRIGHT_LENGTH = 48
+        const val MAX_GPU_ERROR_LENGTH = 48
     }
 }
