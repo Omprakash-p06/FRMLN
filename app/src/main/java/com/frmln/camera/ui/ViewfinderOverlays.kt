@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -80,85 +79,6 @@ internal fun ViewfinderGuidesCanvas(
 }
 
 @Composable
-internal fun TopMicroTelemetry(
-    state: CameraUiState,
-    bins: IntArray,
-    onCycleLook: () -> Unit,
-    onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = "${state.look.label} · ${state.captureFormat.label}",
-            style = FrmlnTextStyles.Telemetry.copy(color = FrmlnColors.TextPrimary),
-            modifier =
-                Modifier
-                    .background(FrmlnColors.DeepBlack.copy(alpha = 0.52f))
-                    .clickable(onClick = onCycleLook)
-                    .padding(horizontal = 6.dp, vertical = 3.dp),
-        )
-        MiniHistogram(bins = bins)
-        RollBadge(rollCount = state.rollCount, status = state.c2paStatus, onClick = onOpenSettings)
-    }
-}
-
-@Composable
-private fun MiniHistogram(bins: IntArray) {
-    Canvas(
-        modifier =
-            Modifier
-                .width(56.dp)
-                .height(14.dp)
-                .background(FrmlnColors.DeepBlack.copy(alpha = 0.42f)),
-    ) {
-        val barWidth = size.width / bins.size.toFloat()
-        val peak = bins.max().coerceAtLeast(1)
-        bins.forEachIndexed { idx, count ->
-            val h = size.height * (count.toFloat() / peak)
-            drawRect(
-                color = FrmlnColors.TextPrimary.copy(alpha = 0.55f),
-                topLeft = Offset(idx * barWidth, size.height - h),
-                size = Size(barWidth, h),
-            )
-        }
-    }
-}
-
-@Composable
-private fun RollBadge(
-    rollCount: Int,
-    status: C2paBadgeStatus,
-    onClick: () -> Unit,
-) {
-    val dotColor =
-        when (status) {
-            C2paBadgeStatus.VERIFIED -> FrmlnColors.AccentSignal
-            C2paBadgeStatus.STRONGBOX_LOCAL, C2paBadgeStatus.KEYSTORE_LOCAL -> FrmlnColors.AccentAmber
-            C2paBadgeStatus.UNSIGNED -> FrmlnColors.TextMuted
-        }
-    Row(
-        modifier =
-            Modifier
-                .background(FrmlnColors.DeepBlack.copy(alpha = 0.52f))
-                .clickable(onClick = onClick)
-                .padding(horizontal = 6.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Text(text = "R$rollCount", style = FrmlnTextStyles.Telemetry.copy(color = FrmlnColors.TextPrimary))
-        Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(dotColor))
-    }
-}
-
-@Composable
 internal fun NoticeChip(
     notice: String,
     modifier: Modifier = Modifier,
@@ -169,8 +89,8 @@ internal fun NoticeChip(
         style = FrmlnTextStyles.Telemetry.copy(color = FrmlnColors.TextPrimary),
         modifier =
             modifier
-                .padding(start = 10.dp, bottom = 10.dp)
-                .background(FrmlnColors.DeepBlack.copy(alpha = 0.78f))
+                .padding(start = 8.dp, bottom = 36.dp)
+                .background(FrmlnColors.DeepBlack.copy(alpha = 0.82f))
                 .padding(horizontal = 6.dp, vertical = 3.dp),
     )
 }
@@ -178,7 +98,8 @@ internal fun NoticeChip(
 @Composable
 @Suppress("LongParameterList")
 internal fun CurtainDragBar(
-    badgeLabel: String,
+    state: CameraUiState,
+    onTapStatus: () -> Unit,
     onTapBadge: () -> Unit,
     onDragStart: () -> Unit,
     onDragDelta: (Float) -> Unit,
@@ -189,7 +110,7 @@ internal fun CurtainDragBar(
         modifier =
             modifier
                 .fillMaxWidth()
-                .height(44.dp)
+                .height(48.dp)
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onDragStart = { onDragStart() },
@@ -202,6 +123,14 @@ internal fun CurtainDragBar(
                 }
                 .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
+        // Bottom-left compact status chip (symmetric with ratio badge; leaves top glass 100% clean)
+        BottomStatusChip(
+            state = state,
+            onClick = onTapStatus,
+            modifier = Modifier.align(Alignment.BottomStart),
+        )
+
+        // Centered white aspect-ratio curtain drag handle
         Box(
             modifier =
                 Modifier
@@ -211,6 +140,8 @@ internal fun CurtainDragBar(
                     .clip(RoundedCornerShape(2.dp))
                     .background(FrmlnColors.TextPrimary),
         )
+
+        // Bottom-right crisp dark ratio badge (e.g., 2:3, 3:4, 6:7, 1:1)
         Box(
             modifier =
                 Modifier
@@ -220,12 +151,45 @@ internal fun CurtainDragBar(
                     .padding(horizontal = 6.dp, vertical = 2.dp),
         ) {
             Text(
-                text = badgeLabel,
+                text = state.ratio.portraitBadgeLabel,
                 fontFamily = MonoFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 11.sp,
                 color = FrmlnColors.TextPrimary,
             )
         }
+    }
+}
+
+@Composable
+private fun BottomStatusChip(
+    state: CameraUiState,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val dotColor =
+        when (state.c2paStatus) {
+            C2paBadgeStatus.VERIFIED -> FrmlnColors.AccentSignal
+            C2paBadgeStatus.STRONGBOX_LOCAL, C2paBadgeStatus.KEYSTORE_LOCAL -> FrmlnColors.AccentAmber
+            C2paBadgeStatus.UNSIGNED -> FrmlnColors.TextMuted
+        }
+    val formatTag = if (state.isRawOnly) "RAW" else "DNG+JPG"
+    Row(
+        modifier =
+            modifier
+                .background(FrmlnColors.DeepBlack.copy(alpha = 0.82f))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(
+            text = "${state.look.label} · $formatTag",
+            fontFamily = MonoFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 10.sp,
+            color = FrmlnColors.TextPrimary,
+        )
+        Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(dotColor))
     }
 }

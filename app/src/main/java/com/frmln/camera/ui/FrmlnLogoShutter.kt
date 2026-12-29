@@ -195,7 +195,7 @@ private fun DrawScope.drawFrmlnLogoShutter(
     )
 
     populateBracketPaths(paths = paths, left = left, top = top, side = side)
-    val strokePx = (side * 0.075f).coerceAtLeast(3.dp.toPx())
+    val strokePx = (side * 0.068f).coerceAtLeast(3.dp.toPx())
     val idleColor = if (spec.enabled) FrmlnColors.TextPrimary else FrmlnColors.TextMuted
 
     // Line 1 (Top-Left `┌`): Capture progress
@@ -231,8 +231,8 @@ private fun populateBracketPaths(
     top: Float,
     side: Float,
 ) {
-    val pad = side * 0.20f
-    val arm = side * 0.30f
+    val pad = side * 0.21f
+    val arm = side * 0.27f
     val x0 = left + pad
     val y0 = top + pad
     val x1 = left + side - pad
@@ -256,7 +256,7 @@ private fun DrawScope.drawCenterDot(
     top: Float,
     side: Float,
 ) {
-    val baseRadius = side * 0.135f
+    val baseRadius = side * 0.115f
     val dotRadius = if (spec.isActivePipeline && !spec.isComplete) baseRadius * pulse else baseRadius
     val dotColor =
         when {

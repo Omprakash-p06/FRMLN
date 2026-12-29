@@ -98,8 +98,8 @@ private class PreviewFeed(private val vm: CameraViewModel) : TextureView.Surface
     ) {
         val tv = view
         val buffer = vm.previewDimensions()
-        val hasSize = tv != null && buffer != null && minOf(viewWidth, viewHeight, buffer.first, buffer.second) > 0
-        if (!hasSize || tv == null || buffer == null) return
+        if (tv == null || buffer == null) return
+        if (minOf(viewWidth, viewHeight, buffer.first, buffer.second) <= 0) return
         val sensorPortraitW = minOf(buffer.first, buffer.second).toFloat()
         val sensorPortraitH = maxOf(buffer.first, buffer.second).toFloat()
         val bufferAspect = sensorPortraitW / sensorPortraitH
@@ -162,21 +162,15 @@ internal fun LiveFinder(
             Color(state.accentTheme.colorArgb),
             animatedFlash,
         )
-        TopMicroTelemetry(
-            state,
-            vm.bins,
-            vm::cycleLook,
-            { vm.setSettingsOpen(true) },
-            Modifier.align(Alignment.TopCenter),
-        )
         NoticeChip(state.notice, Modifier.align(Alignment.BottomStart))
         CurtainDragBar(
-            state.ratio.portraitBadgeLabel,
-            { HapticFeedbackController.ratioDetent(view).also { vm.stepRatio(1) } },
-            { dragging = true },
-            { dy -> updateCurtainDrag(curtainHeight, dy, bounds, state.ratio, vm, view, scope) },
-            { dragging = false.also { settleCurtainDrag(curtainHeight, bounds, vm, view, scope) } },
-            Modifier.align(Alignment.BottomCenter),
+            state = state,
+            onTapStatus = { vm.setSettingsOpen(true) },
+            onTapBadge = { HapticFeedbackController.ratioDetent(view).also { vm.stepRatio(1) } },
+            onDragStart = { dragging = true },
+            onDragDelta = { dy -> updateCurtainDrag(curtainHeight, dy, bounds, state.ratio, vm, view, scope) },
+            onDragEnd = { dragging = false.also { settleCurtainDrag(curtainHeight, bounds, vm, view, scope) } },
+            modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
 }
