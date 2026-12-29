@@ -87,4 +87,22 @@ class CameraUiStateTest {
         assertEquals(CameraMode.S, CameraUiReducer.cycleMode(start).mode)
         assertEquals(LookId.CHRM, CameraUiReducer.cycleLook(start).look)
     }
+
+    @Test
+    fun settingsAccentAndVolumeUpTransitionsArePure() {
+        val start = CameraUiState()
+        assertEquals(UiAccentTheme.ORANGE, start.accentTheme)
+        assertEquals(VolumeUpFunction.SHUTTER, start.volumeUpFunction)
+
+        val opened = CameraUiReducer.setSettingsOpen(start, true)
+        assertTrue(opened.settingsOpen)
+
+        val configured =
+            CameraUiReducer.setAccentTheme(
+                CameraUiReducer.setVolumeUpFunction(opened, VolumeUpFunction.MODE),
+                UiAccentTheme.LIME,
+            )
+        assertEquals(VolumeUpFunction.MODE, configured.volumeUpFunction)
+        assertEquals(UiAccentTheme.LIME, configured.accentTheme)
+    }
 }

@@ -105,32 +105,12 @@ class MainActivity : ComponentActivity() {
         keyCode: Int,
         event: KeyEvent?,
     ): Boolean {
-        val isHandled =
-            when (keyCode) {
-                KeyEvent.KEYCODE_VOLUME_UP,
-                KeyEvent.KEYCODE_VOLUME_DOWN,
-                KeyEvent.KEYCODE_CAMERA,
-                -> {
-                    if (event?.repeatCount == 0 && pressedKeys.add(keyCode)) {
-                        viewModel.onShutterPressed()
-                    }
-                    true
-                }
-                KeyEvent.KEYCODE_ZOOM_IN -> {
-                    if (event?.repeatCount == 0 && pressedKeys.add(keyCode)) {
-                        viewModel.stepRatio(1)
-                    }
-                    true
-                }
-                KeyEvent.KEYCODE_ZOOM_OUT -> {
-                    if (event?.repeatCount == 0 && pressedKeys.add(keyCode)) {
-                        viewModel.stepRatio(-1)
-                    }
-                    true
-                }
-                else -> false
-            }
-        return if (isHandled) true else super.onKeyDown(keyCode, event)
+        val isFreshPress = event?.repeatCount == 0 && pressedKeys.add(keyCode)
+        return if (handleHardwareKeyDown(keyCode, isFreshPress, viewModel)) {
+            true
+        } else {
+            super.onKeyDown(keyCode, event)
+        }
     }
 
     override fun onKeyUp(
@@ -190,3 +170,30 @@ class MainActivity : ComponentActivity() {
         const val STILL_IMAGE_CAMERA_ACTION = "android.media.action.STILL_IMAGE_CAMERA"
     }
 }
+
+private fun handleHardwareKeyDown(
+    keyCode: Int,
+    isFreshPress: Boolean,
+    viewModel: CameraViewModel,
+): Boolean =
+    when (keyCode) {
+        KeyEvent.KEYCODE_VOLUME_UP -> {
+            if (isFreshPress) viewModel.onVolumeUpPressed()
+            true
+        }
+        KeyEvent.KEYCODE_VOLUME_DOWN,
+        KeyEvent.KEYCODE_CAMERA,
+        -> {
+            if (isFreshPress) viewModel.onShutterPressed()
+            true
+        }
+        KeyEvent.KEYCODE_ZOOM_IN -> {
+            if (isFreshPress) viewModel.stepRatio(1)
+            true
+        }
+        KeyEvent.KEYCODE_ZOOM_OUT -> {
+            if (isFreshPress) viewModel.stepRatio(-1)
+            true
+        }
+        else -> false
+    }

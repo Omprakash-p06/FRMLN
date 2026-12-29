@@ -99,7 +99,7 @@ class MechanicalAudioEngine(context: Context) : AutoCloseable {
         boundary: Boolean = false,
     ) {
         val soundId = soundIds[cue]
-        if (closed || soundId == null || !loaded.contains(soundId) || isThrottled(cue, boundary)) return
+        if (soundId == null || !isReadyToPlay(soundId, cue, boundary)) return
         lastStream[cue]?.let { pool.stop(it) }
         val vol = MechanicalAudioMapper.volumeFor(cue, boundary)
         val streamId = pool.play(soundId, vol, vol, 1, 0, 1.0f)
@@ -107,6 +107,12 @@ class MechanicalAudioEngine(context: Context) : AutoCloseable {
             lastStream[cue] = streamId
         }
     }
+
+    private fun isReadyToPlay(
+        soundId: Int,
+        cue: MechanicalCue,
+        boundary: Boolean,
+    ): Boolean = !closed && loaded.contains(soundId) && !isThrottled(cue, boundary)
 
     private fun isThrottled(
         cue: MechanicalCue,

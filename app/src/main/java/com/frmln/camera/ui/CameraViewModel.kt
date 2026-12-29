@@ -9,6 +9,8 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.frmln.camera.audio.MechanicalAudioEngine
+import com.frmln.camera.audio.MechanicalCue
 import com.frmln.camera.camera.CameraCapabilityProbe
 import com.frmln.camera.camera.CameraProbeResult
 import com.frmln.camera.camera.CameraSessionController
@@ -31,6 +33,7 @@ import kotlinx.coroutines.launch
 @Suppress("TooManyFunctions")
 class CameraViewModel(application: Application) : AndroidViewModel(application) {
     private val webGpuDispatcher = WebGpuDispatcher()
+    private val audioEngine = MechanicalAudioEngine(application)
     private var engine: BandedDevelopEngine? = null
     private val gpuSelfTest =
         GpuSelfTest(webGpuDispatcher.dispatcher) {
@@ -62,8 +65,26 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState =
         MutableStateFlow(
             CameraUiState(
-                captureFormat = CaptureFormat.valueOf(checkNotNull(prefs.getString("format", "RAW_JPG"))),
-                look = LookId.valueOf(checkNotNull(prefs.getString("look", "NEUT"))),
+                ratio =
+                    runCatching {
+                        FramelineRatio.valueOf(prefs.getString("ratio", FramelineRatio.THREE_TWO.name) ?: "")
+                    }.getOrDefault(FramelineRatio.THREE_TWO),
+                captureFormat =
+                    runCatching {
+                        CaptureFormat.valueOf(prefs.getString("format", CaptureFormat.RAW_JPG.name) ?: "")
+                    }.getOrDefault(CaptureFormat.RAW_JPG),
+                look =
+                    runCatching {
+                        LookId.valueOf(prefs.getString("look", LookId.NEUT.name) ?: "")
+                    }.getOrDefault(LookId.NEUT),
+                volumeUpFunction =
+                    runCatching {
+                        VolumeUpFunction.valueOf(prefs.getString("vol_up", VolumeUpFunction.SHUTTER.name) ?: "")
+                    }.getOrDefault(VolumeUpFunction.SHUTTER),
+                accentTheme =
+                    runCatching {
+                        UiAccentTheme.valueOf(prefs.getString("accent", UiAccentTheme.ORANGE.name) ?: "")
+                    }.getOrDefault(UiAccentTheme.ORANGE),
                 copyrightLabel =
                     prefs.getString("copyright", null)
                         ?: android.os.Build.MODEL.uppercase(java.util.Locale.US),
@@ -199,36 +220,123 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun playCue(
+        cue: MechanicalCue,
+        boundary: Boolean = false,
+    ) {
+        audioEngine.play(cue, boundary)
+    }
+
     fun toggleCaptureFormat() {
         _uiState.update(CameraUiReducer::toggleCaptureFormat)
         prefs.edit { putString("format", _uiState.value.captureFormat.name) }
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+    }
+
+    fun setCaptureFormat(format: CaptureFormat) {
+        if (_uiState.value.captureFormat == format) return
+        _uiState.update { CameraUiReducer.setCaptureFormat(it, format) }
+        prefs.edit { putString("format", format.name) }
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
     }
 
     fun cycleMode() {
         if (_uiState.value.capabilities?.supportsManualSensor == true) {
-            controls(
-                CameraUiReducer.cycleMode(_uiState.value),
-            )
+            controls(CameraUiReducer.cycleMode(_uiState.value))
+            audioEngine.play(MechanicalCue.MODULE_CLICK)
         }
+    }
+
+    fun toggleFocusMode() {
+        val state = _uiState.value
+        val limit = state.capabilities?.minFocusDistanceDiopters?.takeIf { it > 0f } ?: return
+        val next =
+            if (state.focus < 0f) {
+                val mid = (limit * MANUAL_FOCUS_SEED_FRACTION).coerceIn(MIN_FOCUS_SEED_DIOPTERS, limit)
+                state.copy(
+                    focus = mid,
+                    focusDisplay = String.format(java.util.Locale.US, "%.1fM", 1f / mid),
+                )
+            } else {
+                state.copy(focus = -1f, focusDisplay = "AUTO")
+            }
+        controls(next)
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
     }
 
     fun cycleLook() {
         _uiState.update(CameraUiReducer::cycleLook)
         prefs.edit { putString("look", _uiState.value.look.name) }
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+    }
+
+    fun setLook(look: LookId) {
+        if (_uiState.value.look == look) return
+        _uiState.update { CameraUiReducer.setLook(it, look) }
+        prefs.edit { putString("look", look.name) }
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
     }
 
     fun stepRatio(delta: Int = 1) {
         _uiState.update { CameraUiReducer.stepRatio(it, delta) }
+        val ratio = _uiState.value.ratio
+        prefs.edit { putString("ratio", ratio.name) }
+        audioEngine.playRatio(ratio)
+    }
+
+    fun setRatio(ratio: FramelineRatio) {
+        if (_uiState.value.ratio == ratio) return
+        _uiState.update { CameraUiReducer.setRatio(it, ratio) }
+        prefs.edit { putString("ratio", ratio.name) }
+        audioEngine.playRatio(ratio)
+    }
+
+    fun setSettingsOpen(open: Boolean) {
+        if (_uiState.value.settingsOpen == open) return
+        _uiState.update { CameraUiReducer.setSettingsOpen(it, open) }
+        audioEngine.play(MechanicalCue.DRAWER_LATCH)
+    }
+
+    fun setVolumeUpFunction(function: VolumeUpFunction) {
+        if (_uiState.value.volumeUpFunction == function) return
+        _uiState.update { CameraUiReducer.setVolumeUpFunction(it, function) }
+        prefs.edit { putString("vol_up", function.name) }
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+    }
+
+    fun setAccentTheme(theme: UiAccentTheme) {
+        if (_uiState.value.accentTheme == theme) return
+        _uiState.update { CameraUiReducer.setAccentTheme(it, theme) }
+        prefs.edit { putString("accent", theme.name) }
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+    }
+
+    fun setCopyrightLabel(label: String) {
+        val clean = label.trim().take(MAX_COPYRIGHT_LENGTH)
+        _uiState.update { it.copy(copyrightLabel = clean) }
+        prefs.edit { putString("copyright", clean) }
     }
 
     fun toggleGrid() {
         _uiState.update(CameraUiReducer::toggleGrid)
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+    }
+
+    fun onVolumeUpPressed() {
+        when (_uiState.value.volumeUpFunction) {
+            VolumeUpFunction.SHUTTER -> onShutterPressed()
+            VolumeUpFunction.MODE -> cycleMode()
+            VolumeUpFunction.FOCUS -> toggleFocusMode()
+            VolumeUpFunction.RATIO -> stepRatio(1)
+            VolumeUpFunction.LOOK -> cycleLook()
+        }
     }
 
     fun onShutterPressed() {
         val camera = controller ?: return
         val state = _uiState.value
         if (state.isShutterEnabled) {
+            audioEngine.play(MechanicalCue.SHUTTER)
             _uiState.value =
                 state.copy(
                     busy = true,
@@ -243,10 +351,17 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         detach()
+        audioEngine.close()
         super.onCleared()
         CoroutineScope(webGpuDispatcher.dispatcher).launch {
             engine?.close()
             webGpuDispatcher.close()
         }
+    }
+
+    private companion object {
+        const val MANUAL_FOCUS_SEED_FRACTION = 0.25f
+        const val MIN_FOCUS_SEED_DIOPTERS = 0.2f
+        const val MAX_COPYRIGHT_LENGTH = 48
     }
 }
