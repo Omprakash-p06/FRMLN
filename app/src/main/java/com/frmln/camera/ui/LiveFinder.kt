@@ -12,8 +12,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,13 +33,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.frmln.camera.audio.HapticFeedbackController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 import kotlin.math.max
 
 private class PreviewFeed(private val vm: CameraViewModel) : TextureView.SurfaceTextureListener {
@@ -146,7 +142,6 @@ internal fun LiveFinder(
     Box(
         modifier =
             modifier.fillMaxWidth().height(heightDp).clipToBounds().background(Color.Black)
-                .horizontalRatioSwipe(vm)
                 .pointerInput(vm) {
                     detectTapGestures { pos ->
                         focusPoint = pos
@@ -274,33 +269,3 @@ private fun settleCurtainDrag(
         }
     }
 }
-
-private fun Modifier.horizontalRatioSwipe(vm: CameraViewModel): Modifier =
-    pointerInput(vm) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            val edge = 24.dp.toPx()
-            val rightEdge = down.position.x >= size.width - edge
-            var steps = 0
-            do {
-                val change = awaitPointerEvent().changes.first()
-                val delta = change.position - down.position
-                if (abs(delta.x) > 1.5f * abs(delta.y) && abs(delta.x) >= 14.dp.toPx()) {
-                    change.consume()
-                    if (rightEdge) {
-                        val elapsed = (change.uptimeMillis - down.uptimeMillis).coerceAtLeast(1)
-                        val fast = -delta.x * 1000 / elapsed >= 600.dp.toPx()
-                        if (!change.pressed && (delta.x <= -64.dp.toPx() || fast)) {
-                            vm.setSettingsOpen(true)
-                        }
-                    } else if (down.position.x > edge) {
-                        val next = (-delta.x / 48.dp.toPx()).toInt()
-                        if (next != steps) {
-                            vm.stepRatio(next - steps)
-                            steps = next
-                        }
-                    }
-                }
-            } while (change.pressed)
-        }
-    }

@@ -53,14 +53,18 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         jpg: File,
         r: CaptureResult,
         orientation: Int,
-        copyright: String,
+        state: CameraUiState,
     ) {
         val exif = ExifInterface(jpg)
         exif.setAttribute(ExifInterface.TAG_MAKE, Build.MANUFACTURER)
         exif.setAttribute(ExifInterface.TAG_MODEL, Build.MODEL)
         exif.setAttribute(ExifInterface.TAG_SOFTWARE, "FRMLN")
-        if (copyright.isNotBlank()) {
-            exif.setAttribute(ExifInterface.TAG_COPYRIGHT, copyright)
+        exif.setAttribute(
+            ExifInterface.TAG_IMAGE_DESCRIPTION,
+            "FRMLN · ${state.look.label} · ${state.ratio.label}",
+        )
+        if (state.copyrightLabel.isNotBlank()) {
+            exif.setAttribute(ExifInterface.TAG_COPYRIGHT, state.copyrightLabel)
         }
         exif.setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())
         exif.setAttribute(
@@ -123,7 +127,8 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         val engine = shot.engine
         val (width, height) = dimensions
         val ratio = state.ratio
-        val name = "FRMLN_" + SimpleDateFormat("yyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val stamp = SimpleDateFormat("yyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val name = "FRMLN_${stamp}_${state.look.label}"
         val dng = File(context.cacheDir, "$name.dng")
         val jpg = File(context.cacheDir, "$name.jpg")
         try {
@@ -152,10 +157,10 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
                     }
                 }
                 onProgress(0.90f)
-                metadata(jpg, r, orientation, state.copyrightLabel)
+                metadata(jpg, r, orientation, state)
                 publish(jpg, "$name.jpg", "image/jpeg")
                 onProgress(1f)
-                "DNG + JPG saved"
+                "${state.look.label} · DNG + JPG saved"
             }.getOrElse {
                 android.util.Log.e("FRMLN", "Develop failed", it)
                 onProgress(1f)
