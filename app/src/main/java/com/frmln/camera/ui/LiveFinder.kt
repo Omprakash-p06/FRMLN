@@ -12,6 +12,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -155,7 +156,7 @@ internal fun LiveFinder(
                 }
                 .clipToBounds()
                 .background(Color.Black)
-                .pointerInput(vm) {
+                .rollGesture(vm).pointerInput(vm) {
                     detectTapGestures { pos ->
                         focusPoint = pos
                         vm.focus(pos.x / size.width, pos.y / size.height)
@@ -307,3 +308,12 @@ private fun Histogram(
         }
     }
 }
+
+private fun Modifier.rollGesture(vm: CameraViewModel) =
+    this.pointerInput(vm) {
+        var distance = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { distance = if (it.x < 24.dp.toPx())0f else Float.NEGATIVE_INFINITY },
+            onDragEnd = { if (distance >= 64.dp.toPx())vm.panel("ROLL") },
+        ) { _, dx -> distance += dx }
+    }

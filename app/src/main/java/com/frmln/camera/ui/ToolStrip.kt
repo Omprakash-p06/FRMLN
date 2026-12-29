@@ -45,7 +45,9 @@ internal fun ToolStrip(
             )
         }
     }
-    if (s.panel.isNotEmpty()) {
+    if (s.panel == "ROLL") {
+        FilmRoll(vm, s.rollCount)
+    } else if (s.panel.isNotEmpty()) {
         Dialog(onDismissRequest = { vm.panel() }) {
             Column(Modifier.background(FrmlnColors.DeepBlack).verticalScroll(rememberScrollState())) {
                 Text(s.panel, Modifier.padding(16.dp), color = accent)
@@ -130,7 +132,7 @@ private fun CameraViewModel.activate(name: String) {
             val tool = Tool.valueOf(name)
             applyTools(s.copy(assists = if (tool in s.assists)s.assists - tool else s.assists + tool, recipe = null))
         }
-        "ROLL" -> setSettingsOpen(true)
+        "ROLL" -> panel("ROLL")
         else -> panel(name)
     }
 }
