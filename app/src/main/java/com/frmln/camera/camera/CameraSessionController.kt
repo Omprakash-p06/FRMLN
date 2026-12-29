@@ -161,6 +161,8 @@ internal class CameraSessionController(
                         return
                     }
                     session = active
+                    attempts = 0
+                    notify("", false, false)
                     repeatPreview()
                 }
 
@@ -501,6 +503,17 @@ internal class CameraSessionController(
         reader?.close()
         reader = null
         reset()
+    }
+
+    fun closeAsync(onClosed: () -> Unit) {
+        orientation.disable()
+        closed = true
+        handler.post {
+            release()
+            if (::preview.isInitialized) preview.release()
+            thread.quitSafely()
+            Handler(android.os.Looper.getMainLooper()).post(onClosed)
+        }
     }
 
     override fun close() {

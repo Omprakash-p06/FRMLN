@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -61,6 +62,8 @@ internal val DECK_COLUMN_WEIGHTS =
         DECK_COL_SPEED_WEIGHT,
         DECK_COL_ISO_WEIGHT,
     )
+private const val DECK_TOTAL_UNITS = 5f
+private const val UNIT_CELL_HEIGHT_RATIO = 0.88f
 private const val DIMMED_DECK_ALPHA = 0.28f
 private const val MODE_HINT_DURATION_MS = 480L
 
@@ -94,43 +97,52 @@ internal fun ControlDeck(
             accent = Color(state.accentTheme.colorArgb),
             enabled = !dimmed,
         )
-    val matrixHeight = FrmlnDimens.DeckRowHeight * 3
-
-    Column(
+    BoxWithConstraints(
         modifier =
             modifier
                 .fillMaxWidth()
                 .background(FrmlnColors.DeepBlack)
                 .alpha(if (dimmed) DIMMED_DECK_ALPHA else 1f),
     ) {
-        HorizontalHairline()
-        if (!dimmed) {
-            UtilityRail(s = state, vm = actions.vm, enabled = true)
+        // Uniform modular unit: every 1x1 cell shares one identical width & height across all 4 rows.
+        val unitHeight = (maxWidth / DECK_TOTAL_UNITS * UNIT_CELL_HEIGHT_RATIO).coerceIn(56.dp, 66.dp)
+        val matrixHeight = unitHeight * 3
+
+        Column(modifier = Modifier.fillMaxWidth()) {
             HorizontalHairline()
-        }
-        Row(modifier = Modifier.fillMaxWidth().height(matrixHeight)) {
-            LeftUtilityColumn(ctx, Modifier.weight(DECK_COL_LEFT_WEIGHT).fillMaxHeight())
-            VerticalHairline()
-            Column(modifier = Modifier.weight(DECK_COL_CENTER_WEIGHT).fillMaxHeight()) {
-                EvCell(ctx, Modifier.weight(1f).fillMaxWidth())
-                HorizontalHairline()
-                FrmlnLogoShutter(
-                    spec =
-                        FrmlnLogoShutterState(
-                            enabled = ctx.enabled && ctx.state.isShutterEnabled,
-                            accentColor = ctx.accent,
-                            captureProgress = ctx.state.captureProgress,
-                            processingProgress = ctx.state.processingProgress,
-                        ),
-                    onProgressSettled = ctx.actions.vm::resetProgressIfComplete,
-                    onClick = ctx.actions.onShutterPressed,
-                    modifier = Modifier.weight(2f).fillMaxWidth(),
+            if (!dimmed) {
+                UtilityRail(
+                    s = state,
+                    vm = actions.vm,
+                    enabled = true,
+                    rowHeight = unitHeight,
                 )
+                HorizontalHairline()
             }
-            VerticalHairline()
-            SpeedDrumColumn(ctx, Modifier.weight(DECK_COL_SPEED_WEIGHT).fillMaxHeight())
-            VerticalHairline()
-            IsoDrumColumn(ctx, Modifier.weight(DECK_COL_ISO_WEIGHT).fillMaxHeight())
+            Row(modifier = Modifier.fillMaxWidth().height(matrixHeight)) {
+                LeftUtilityColumn(ctx, Modifier.weight(DECK_COL_LEFT_WEIGHT).fillMaxHeight())
+                VerticalHairline()
+                Column(modifier = Modifier.weight(DECK_COL_CENTER_WEIGHT).fillMaxHeight()) {
+                    EvCell(ctx, Modifier.weight(1f).fillMaxWidth())
+                    HorizontalHairline()
+                    FrmlnLogoShutter(
+                        spec =
+                            FrmlnLogoShutterState(
+                                enabled = ctx.enabled && ctx.state.isShutterEnabled,
+                                accentColor = ctx.accent,
+                                captureProgress = ctx.state.captureProgress,
+                                processingProgress = ctx.state.processingProgress,
+                            ),
+                        onProgressSettled = ctx.actions.vm::resetProgressIfComplete,
+                        onClick = ctx.actions.onShutterPressed,
+                        modifier = Modifier.weight(2f).fillMaxWidth(),
+                    )
+                }
+                VerticalHairline()
+                SpeedDrumColumn(ctx, Modifier.weight(DECK_COL_SPEED_WEIGHT).fillMaxHeight())
+                VerticalHairline()
+                IsoDrumColumn(ctx, Modifier.weight(DECK_COL_ISO_WEIGHT).fillMaxHeight())
+            }
         }
     }
 }

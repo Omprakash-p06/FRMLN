@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -43,6 +44,7 @@ internal fun UtilityRail(
     s: CameraUiState,
     vm: CameraViewModel,
     enabled: Boolean,
+    rowHeight: Dp = FrmlnDimens.DeckRowHeight,
     modifier: Modifier = Modifier,
 ) {
     val accent = Color(s.accentTheme.colorArgb)
@@ -51,7 +53,7 @@ internal fun UtilityRail(
         modifier =
             modifier
                 .fillMaxWidth()
-                .height(FrmlnDimens.UtilityRailHeight)
+                .height(rowHeight)
                 .background(FrmlnColors.DeepBlack),
     ) {
         // Col 1 (1f): aligns with LENS / MODE / FOCUS
@@ -143,46 +145,42 @@ private fun RailCell(
     Box(
         modifier =
             modifier
-                .background(if (active) accent.copy(alpha = 0.08f) else FrmlnColors.DeepBlack)
+                .background(if (active) FrmlnColors.ModuleSurface else FrmlnColors.DeepBlack)
                 .then(clickMod)
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = 7.dp, vertical = 6.dp),
     ) {
-        Column(
-            modifier = Modifier.align(Alignment.Center),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(1.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Text(
-                    text = name,
-                    style =
-                        FrmlnTextStyles.MicroLabel.copy(
-                            fontSize = 8.5.sp,
-                            color = if (active) accent else FrmlnColors.TextSecondary,
-                        ),
-                    maxLines = 1,
-                )
-                if (active) {
-                    Box(modifier = Modifier.size(4.dp).clip(CircleShape).background(accent))
-                }
-            }
             Text(
-                text = value,
+                text = name,
                 style =
-                    FrmlnTextStyles.Telemetry.copy(
-                        fontFamily = SansFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.5.sp,
-                        fontFeatureSettings = TABULAR_NUMERALS,
+                    FrmlnTextStyles.MicroLabel.copy(
+                        fontSize = 9.sp,
                         color = if (active) FrmlnColors.TextPrimary else FrmlnColors.TextMuted,
                     ),
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
+            if (active) {
+                Box(modifier = Modifier.size(FrmlnDimens.ActiveDotSize).clip(CircleShape).background(accent))
+            }
         }
+        Text(
+            text = value,
+            style =
+                FrmlnTextStyles.TileValue.copy(
+                    fontFamily = SansFamily,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    fontSize = 14.sp,
+                    fontFeatureSettings = TABULAR_NUMERALS,
+                    color = if (active) FrmlnColors.TextPrimary else FrmlnColors.TextSecondary,
+                ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.Center).padding(top = 10.dp),
+        )
     }
 }
 

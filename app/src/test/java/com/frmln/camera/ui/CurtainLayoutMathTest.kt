@@ -7,7 +7,7 @@ import org.junit.Test
 
 class CurtainLayoutMathTest {
     @Test fun compactDeckRetainsEveryPortraitDetent() {
-        FramelineRatio.entries.forEach { ratio ->
+        FramelineRatio.curtainOrder().forEach { ratio ->
             val logical = 1080f * ratio.portraitHeightRatio
             assertEquals(CurtainSnap.Ratio(ratio), CurtainLayoutMath.resolveDragSnap(logical, 1080f, 1505f))
             assertTrue(CurtainLayoutMath.heightForRatio(ratio, 1080f, 1505f) <= 1505f)

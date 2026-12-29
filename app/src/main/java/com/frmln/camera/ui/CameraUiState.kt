@@ -86,17 +86,17 @@ enum class FramelineRatio(
         get() = longSide.toFloat() / shortSide.toFloat()
 
     fun step(delta: Int): FramelineRatio {
-        val count = entries.size
-        val nextIndex = ((ordinal + delta) % count + count) % count
-        return entries[nextIndex]
+        val ladder = curtainOrder()
+        val idx = ladder.indexOf(this).takeIf { it >= 0 } ?: ladder.lastIndex
+        val nextIndex = ((idx + delta) % ladder.size + ladder.size) % ladder.size
+        return ladder[nextIndex]
     }
 
     companion object {
         /**
-         * Ordered from shortest vertical viewfinder curtain (1:1) to tallest (1:2).
+         * Native RAW-compatible photographic ratios ordered from shortest (1:1) to tallest (2:3).
          */
-        fun curtainOrder(): List<FramelineRatio> =
-            listOf(ONE_ONE, SEVEN_SIX, FOUR_THREE, THREE_TWO, SIXTEEN_NINE, TWO_ONE)
+        fun curtainOrder(): List<FramelineRatio> = listOf(ONE_ONE, SEVEN_SIX, FOUR_THREE, THREE_TWO)
     }
 }
 

@@ -74,11 +74,12 @@ class CameraUiStateTest {
 
     @Test
     fun framelineRatioStepsAndWrapsInBothDirections() {
-        var state = CameraUiState(ratio = FramelineRatio.FOUR_THREE)
+        var state = CameraUiState(ratio = FramelineRatio.ONE_ONE)
         state = CameraUiReducer.stepRatio(state, -1)
-        assertEquals(FramelineRatio.TWO_ONE, state.ratio)
+        assertEquals(FramelineRatio.THREE_TWO, state.ratio)
         state = CameraUiReducer.stepRatio(state, 1)
-        assertEquals(FramelineRatio.FOUR_THREE, state.ratio)
+        assertEquals(FramelineRatio.ONE_ONE, state.ratio)
+        assertFalse(FramelineRatio.SIXTEEN_NINE in FramelineRatio.curtainOrder())
     }
 
     @Test

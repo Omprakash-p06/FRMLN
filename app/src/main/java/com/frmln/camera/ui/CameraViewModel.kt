@@ -109,7 +109,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                         .filter { it.name in prefs.getStringSet("assists", emptySet()).orEmpty() }.toSet(),
                 ratio =
                     runCatching {
-                        FramelineRatio.valueOf(prefs.getString("ratio", FramelineRatio.THREE_TWO.name) ?: "")
+                        val saved =
+                            FramelineRatio.valueOf(
+                                prefs.getString("ratio", FramelineRatio.THREE_TWO.name) ?: "",
+                            )
+                        if (saved in FramelineRatio.curtainOrder()) saved else FramelineRatio.THREE_TWO
                     }.getOrDefault(FramelineRatio.THREE_TWO),
                 captureFormat =
                     runCatching {
@@ -235,6 +239,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 capabilities = lens,
+                busy = true,
                 focus = -1f,
                 focusDisplay = "AUTO",
                 evIndex = 0,
@@ -245,7 +250,25 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         audioEngine.play(MechanicalCue.MODULE_CLICK)
-        activeTexture?.let { attach(it) }
+        val texture = activeTexture
+        val previous = controller
+        controller = null
+        if (previous != null && texture != null) {
+            previous.closeAsync {
+                if (activeTexture === texture) {
+                    attach(texture)
+                } else {
+                    _uiState.update { it.copy(busy = false) }
+                }
+            }
+        } else {
+            previous?.close()
+            if (texture != null) {
+                attach(texture)
+            } else {
+                _uiState.update { it.copy(busy = false) }
+            }
+        }
     }
 
     fun focus(
