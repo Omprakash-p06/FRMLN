@@ -209,18 +209,22 @@ private fun rememberShutterAnimations(
             animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
             label = "processing_bracket_progress",
         )
-    val pulseTransition = rememberInfiniteTransition(label = "shutter_pulse")
     val pulse =
-        pulseTransition.animateFloat(
-            initialValue = 0.88f,
-            targetValue = 1.12f,
-            animationSpec =
-                infiniteRepeatable(
-                    animation = tween(durationMillis = 460, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-            label = "dot_pulse",
-        )
+        if (spec.isActivePipeline && !spec.isComplete) {
+            val pulseTransition = rememberInfiniteTransition(label = "shutter_pulse")
+            pulseTransition.animateFloat(
+                initialValue = 0.88f,
+                targetValue = 1.12f,
+                animationSpec =
+                    infiniteRepeatable(
+                        animation = tween(durationMillis = 460, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse,
+                    ),
+                label = "dot_pulse",
+            )
+        } else {
+            remember { mutableStateOf(1f) }
+        }
     return ShutterAnimations(pressScale, capture, processing, pulse)
 }
 

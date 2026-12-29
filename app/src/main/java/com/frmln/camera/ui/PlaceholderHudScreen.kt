@@ -2,6 +2,9 @@
 
 package com.frmln.camera.ui
 
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -70,10 +73,11 @@ data class HudActions(
 fun PlaceholderHudScreen(
     state: CameraUiState,
     actions: HudActions,
+    modifier: Modifier = Modifier,
 ) {
     Column(
         modifier =
-            Modifier
+            modifier
                 .fillMaxSize()
                 .background(FrmlnColors.DeepBlack)
                 .navigationBarsPadding(),
@@ -98,8 +102,12 @@ fun PlaceholderHudScreen(
 
             androidx.compose.animation.AnimatedVisibility(
                 visible = state.settingsOpen,
-                enter = fadeIn() + slideInVertically { -it / 4 },
-                exit = fadeOut() + slideOutVertically { -it / 4 },
+                enter =
+                    fadeIn(tween(160, easing = LinearOutSlowInEasing)) +
+                        slideInVertically(tween(160, easing = LinearOutSlowInEasing)) { -it / 4 },
+                exit =
+                    fadeOut(tween(130, easing = FastOutLinearInEasing)) +
+                        slideOutVertically(tween(130, easing = FastOutLinearInEasing)) { -it / 4 },
                 modifier = Modifier.fillMaxSize(),
             ) {
                 SettingsCurtainSheet(

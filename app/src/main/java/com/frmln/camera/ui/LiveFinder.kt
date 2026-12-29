@@ -31,7 +31,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
 import com.frmln.camera.audio.HapticFeedbackController
@@ -39,6 +39,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 private class PreviewFeed(private val vm: CameraViewModel) : TextureView.SurfaceTextureListener {
     private var lastSampleNs = 0L
@@ -136,12 +137,21 @@ internal fun LiveFinder(
 
     val feed = remember(vm) { PreviewFeed(vm) }
     DisposableEffect(vm) { onDispose { vm.detach() } }
-    val clampedPx = max(curtainHeight.value, CurtainLayoutMath.minDragHeightPx(bounds.widthPx))
-    val heightDp = with(LocalDensity.current) { clampedPx.toDp() }
 
     Box(
         modifier =
-            modifier.fillMaxWidth().height(heightDp).clipToBounds().background(Color.Black)
+            modifier
+                .fillMaxWidth()
+                .layout { measurable, constraints ->
+                    val targetPx =
+                        max(curtainHeight.value, CurtainLayoutMath.minDragHeightPx(bounds.widthPx))
+                            .roundToInt()
+                            .coerceIn(1, constraints.maxHeight.coerceAtLeast(1))
+                    val placeable = measurable.measure(constraints.copy(minHeight = targetPx, maxHeight = targetPx))
+                    layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+                }
+                .clipToBounds()
+                .background(Color.Black)
                 .pointerInput(vm) {
                     detectTapGestures { pos ->
                         focusPoint = pos
