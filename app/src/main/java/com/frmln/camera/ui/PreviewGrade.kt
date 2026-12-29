@@ -16,6 +16,7 @@ import java.nio.ByteOrder
 internal class PreviewGrade(view: TextureView) {
     private val shader =
         RuntimeShader(view.context.assets.open("shaders/preview.agsl").bufferedReader().use { it.readText() })
+    private var base: LookId? = null
     private var last: Cube? = null
     private var effect: RenderEffect? = null
     private var options = emptyList<Any?>()
@@ -26,6 +27,11 @@ internal class PreviewGrade(view: TextureView) {
     ) {
         val key = listOf(s.look, s.assists, s.focus >= 0, s.cube, s.mix)
         if (options == key)return
+        if (base != s.look) {
+            val dir = pack(Directions.load(view.context, s.look))
+            shader.setInputBuffer("directions", BitmapShader(dir, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP))
+            base = s.look
+        }
         val lut = s.cube
         if (lut !== last || effect == null) {
             val bitmap = pack(lut)
