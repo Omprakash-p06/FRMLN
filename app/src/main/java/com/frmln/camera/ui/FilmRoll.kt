@@ -14,10 +14,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -25,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,7 +37,9 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -42,14 +47,18 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.exifinterface.media.ExifInterface
 import com.frmln.camera.audio.MechanicalCue
+import com.frmln.camera.camera.PhotoCredentials
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 private data class Frame(val stem: String, val files: List<Uri>, val format: String)
 
@@ -96,15 +105,25 @@ internal fun FilmRoll(
     val close = { if (selected != null)selected = null else vm.panel() }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().navigationBarsPadding().background(Color(0xff0d0e11))) {
-            Choice("<   FILM ROLL    /    " + photos.size) { close() }
+            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("FRMLN", color = Color(0xffff5a1f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text("  /  Roll   " + photos.size, Modifier.weight(1f), color = Color.White, fontSize = 19.sp)
+                TextButton(
+                    onClick = close,
+                ) { Text(if (selected == null)"Camera" else "All photos", color = Color.White) }
+            }
+            if (photos.isEmpty()) {
+                Text(
+                    "Your captures will appear here.",
+                    Modifier.padding(20.dp),
+                    color = Color.LightGray,
+                )
+            }
             if (error.isNotBlank())Text(error, color = Color.Red)
             if (selected == null) {
                 LazyVerticalGrid(columns = GridCells.Fixed(3)) {
                     items(photos, key = { it.stem }) { frame ->
-                        Column(Modifier.padding(2.dp).clickable { selected = frame }) {
-                            Photo(frame.files.first(), 360, Modifier.aspectRatio(1f))
-                            Text(frame.format, color = Color.White)
-                        }
+                        RollTile(frame) { selected = frame }
                     }
                 }
             } else if (photos.isNotEmpty()) {
@@ -154,20 +173,77 @@ private fun Detail(
                 }.getOrNull().orEmpty()
             }
     }
-    Text(frame.stem + " / Unsigned\n" + info, color = Color.White, maxLines = 3)
+    val scope = rememberCoroutineScope()
+    var share by remember(frame) { mutableStateOf(false) }
+    var preparing by remember(frame) { mutableStateOf(false) }
+    var error by remember(frame) { mutableStateOf("") }
+    val status by produceState("Checking signatures", frame) {
+        value =
+            withContext(Dispatchers.IO) {
+                frame.files.mapIndexed { i, uri ->
+                    val ext = frame.format.split("+").reversed()[i]
+                    val valid =
+                        runCatching {
+                            val file = File.createTempFile("check", "." + ext.lowercase(), context.cacheDir)
+                            try {
+                                checkNotNull(context.contentResolver.openInputStream(uri)).use { src ->
+                                    file.outputStream().use { src.copyTo(it) }
+                                }
+                                PhotoCredentials.valid(file)
+                            } finally {
+                                file.delete()
+                            }
+                        }.getOrDefault(false)
+                    ext + if (valid)" signed" else " unverified"
+                }.joinToString("   /   ")
+            }
+    }
+    Text(status, Modifier.padding(horizontal = 16.dp), color = Color(0xffff925d), fontSize = 13.sp)
+    Text(info, Modifier.padding(horizontal = 16.dp), color = Color.LightGray, maxLines = 2, fontSize = 12.sp)
     Row {
-        frame.files.forEachIndexed { i, uri ->
-            TextButton(onClick = {
-                val share =
-                    Intent(Intent.ACTION_SEND).apply {
-                        type = context.contentResolver.getType(uri)
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                context.startActivity(Intent.createChooser(share, "Share original"))
-            }) { Text("Share " + frame.format.split("+").reversed()[i]) }
+        TextButton(onClick = {
+            share = !share
+            confirm = false
+        }) { Text(if (share)"Close" else "Share originals", color = Color.White) }
+        TextButton(onClick = {
+            confirm = true
+            share = false
+        }) { Text("Delete", color = Color.LightGray) }
+    }
+    if (share) {
+        fun send(uris: List<Uri>) {
+            context.startActivity(Intent.createChooser(OriginalShare.intent(context, uris), "Share originals"))
         }
-        TextButton(onClick = { confirm = true }) { Text("Delete") }
+        frame.files.forEachIndexed { i, uri ->
+            Choice(
+                if (frame.format.split("+").reversed()[i] == "JPG")"Full resolution JPEG" else "Original RAW (DNG)",
+            ) {
+                send(listOf(uri))
+            }
+        }
+        if (frame.files.size == 2) {
+            Choice("JPEG + RAW together") { send(frame.files) }
+            Choice(if (preparing)"Packing..." else "ZIP both files without compression") {
+                if (!preparing) {
+                    scope.launch {
+                        preparing = true
+                        runCatching {
+                            withContext(
+                                Dispatchers.IO,
+                            ) { OriginalShare.archive(context, frame.files, frame.stem) }
+                        }
+                            .onSuccess { send(listOf(it)) }.onFailure { error = "Could not package files" }
+                        preparing = false
+                    }
+                }
+            }
+        }
+        Text(
+            error.ifEmpty { "Apps may resize photos. Send as a file to keep signatures and quality." },
+            Modifier.padding(16.dp),
+            color = Color.LightGray,
+            fontSize = 12.sp,
+        )
     }
     if (confirm) {
         Choice("Delete " + frame.format + " permanently?") { remove(frame) }
@@ -215,7 +291,7 @@ private fun Photo(
             }
         }
     image?.let { Image(it, "Capture", zoomable, contentScale = if (edge < 500)ContentScale.Crop else ContentScale.Fit) }
-        ?: Text("RAW", modifier, color = Color.Gray)
+        ?: Box(modifier.background(Color(0xff181a1f)))
 }
 
 private fun readPage(
@@ -237,4 +313,30 @@ private fun readPage(
         }
     }
     return null
+}
+
+@Composable
+private fun RollTile(
+    frame: Frame,
+    open: () -> Unit,
+) {
+    val shape = RoundedCornerShape(6.dp)
+    Box(Modifier.padding(3.dp).aspectRatio(0.8f).clip(shape).clickable(onClick = open)) {
+        Photo(frame.files.first(), 480, Modifier.fillMaxSize())
+        val look =
+            frame.stem.substringAfterLast('_').takeIf {
+                it in
+                    LookId.entries.map {
+                            look ->
+                        look.name
+                    }
+            }.orEmpty()
+        Row(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0xb30d0e11)).padding(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(look, Modifier.weight(1f), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text(if (frame.files.size == 2)"RAW+" else frame.format, color = Color(0xffff986e), fontSize = 10.sp)
+        }
+    }
 }
