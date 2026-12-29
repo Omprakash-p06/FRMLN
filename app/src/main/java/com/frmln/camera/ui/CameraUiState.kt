@@ -147,6 +147,13 @@ data class CameraUiState(
     val isoDisplay: String = "400",
     val focusDisplay: String = "AUTO",
     val c2paStatus: C2paBadgeStatus = C2paBadgeStatus.UNSIGNED,
+    val recipe: Recipe? = null,
+    val autoStop: Boolean = true,
+    val fixedIso: Int? = null,
+    val assists: Set<Tool> = emptySet(),
+    val deck: List<Tool> = listOf(Tool.WB, Tool.GRID),
+    val panel: String = "",
+    val wb: Int = 1,
     val gridEnabled: Boolean = false,
     val rollCount: Int = 0,
     val lastShutterTriggerCount: Int = 0,
@@ -193,19 +200,24 @@ object CameraUiReducer {
         format: CaptureFormat,
     ): CameraUiState = state.copy(captureFormat = format)
 
-    fun cycleMode(state: CameraUiState): CameraUiState = state.copy(mode = state.mode.next())
+    fun cycleMode(state: CameraUiState): CameraUiState =
+        state.copy(
+            mode = state.mode.next(),
+            autoStop = true,
+            fixedIso = null,
+        )
 
-    fun cycleLook(state: CameraUiState): CameraUiState = state.copy(look = state.look.next())
+    fun cycleLook(state: CameraUiState): CameraUiState = state.copy(recipe = null, look = state.look.next())
 
     fun setLook(
         state: CameraUiState,
         look: LookId,
-    ): CameraUiState = state.copy(look = look)
+    ): CameraUiState = state.copy(recipe = null, look = look)
 
     fun setRatio(
         state: CameraUiState,
         ratio: FramelineRatio,
-    ): CameraUiState = state.copy(ratio = ratio)
+    ): CameraUiState = state.copy(recipe = null, ratio = ratio)
 
     fun setSettingsOpen(
         state: CameraUiState,
@@ -225,7 +237,7 @@ object CameraUiReducer {
     fun stepRatio(
         state: CameraUiState,
         delta: Int = 1,
-    ): CameraUiState = state.copy(ratio = state.ratio.step(delta))
+    ): CameraUiState = state.copy(recipe = null, ratio = state.ratio.step(delta))
 
     fun toggleGrid(state: CameraUiState): CameraUiState = state.copy(gridEnabled = !state.gridEnabled)
 

@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.frmln.camera.audio.HapticFeedbackController
 import kotlinx.coroutines.CoroutineScope
@@ -167,6 +170,9 @@ internal fun LiveFinder(
             Color(state.accentTheme.colorArgb),
             animatedFlash,
         )
+        if (Tool.HISTO in state.assists) {
+            Histogram(vm, Modifier.align(Alignment.BottomEnd))
+        }
         NoticeChip(state.notice, Modifier.align(Alignment.BottomStart))
         CurtainDragBar(
             state = state,
@@ -276,6 +282,28 @@ private fun settleCurtainDrag(
             scope.launch {
                 curtainHeight.animateTo(snapHeight, spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMedium))
             }
+        }
+    }
+}
+
+@Composable
+private fun Histogram(
+    vm: CameraViewModel,
+    modifier: Modifier = Modifier,
+) {
+    androidx.compose.foundation.Canvas(
+        modifier.then(Modifier.padding(bottom = 56.dp)).size(110.dp, 48.dp),
+    ) {
+        val bins = vm.bins
+        val peak = kotlin.math.ln(1f + bins.max().coerceAtLeast(1))
+        drawRect(Color.Black.copy(alpha = 0.55f))
+        bins.forEachIndexed { i, count ->
+            val x = size.width * i / bins.size
+            drawLine(
+                Color.White,
+                Offset(x, size.height),
+                Offset(x, size.height * (1f - kotlin.math.ln(1f + count) / peak)),
+            )
         }
     }
 }

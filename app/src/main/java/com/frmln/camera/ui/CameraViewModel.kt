@@ -43,7 +43,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     var bins by mutableStateOf(IntArray(256))
 
+    var stopLabel by mutableStateOf("")
+
     fun updateMeter() {
+        stopLabel = controller?.currentStop?.let { "f/$it" + if (controller?.clipped == true)" !" else "" }.orEmpty()
         val (time, iso) = controller?.reading ?: return
         _uiState.update { s ->
             when (s.mode) {
@@ -65,6 +68,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState =
         MutableStateFlow(
             CameraUiState(
+                deck =
+                    runCatching {
+                        prefs.getString("deck", "")!!.split(",").map {
+                            Tool.valueOf(it)
+                        }.also { require(it.size == 2 && it.distinct().size == 2) }
+                    }.getOrDefault(listOf(Tool.WB, Tool.GRID)),
+                gridEnabled = prefs.getBoolean("grid", false),
+                assists =
+                    Tool.entries
+                        .filter { it.name in prefs.getStringSet("assists", emptySet()).orEmpty() }.toSet(),
                 ratio =
                     runCatching {
                         FramelineRatio.valueOf(prefs.getString("ratio", FramelineRatio.THREE_TWO.name) ?: "")
@@ -167,7 +180,27 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         controller?.focus(u, v)
     }
 
-    fun controls(value: CameraUiState) {
+    fun panel(name: String = "") {
+        _uiState.update { it.copy(panel = name) }
+    }
+
+    fun applyTools(next: CameraUiState) {
+        prefs.edit {
+            putString("deck", next.deck.joinToString(","))
+            putStringSet("assists", next.assists.map { it.name }.toSet())
+            putBoolean("grid", next.gridEnabled)
+            putString("ratio", next.ratio.name)
+            putString("look", next.look.name)
+        }
+        controls(next.copy(panel = ""), true)
+        playCue(MechanicalCue.MODULE_CLICK)
+    }
+
+    fun controls(
+        input: CameraUiState,
+        preserve: Boolean = false,
+    ) {
+        val value = if (preserve)input else input.copy(recipe = null, fixedIso = null)
         _uiState.value = value
         controller?.update(value)
     }
@@ -354,8 +387,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleGrid() {
-        _uiState.update(CameraUiReducer::toggleGrid)
-        audioEngine.play(MechanicalCue.MODULE_CLICK)
+        applyTools(CameraUiReducer.toggleGrid(_uiState.value).copy(recipe = null))
     }
 
     fun onVolumeUpPressed() {

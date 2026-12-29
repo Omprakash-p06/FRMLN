@@ -146,14 +146,17 @@ private fun LensCell(
     val caps = ctx.state.capabilities
     val lensTitle =
         caps?.availableApertures?.takeIf { it.size > 1 }
-            ?.let { "AP f/${it[ctx.state.stop]}" } ?: "LENS"
+            ?.let {
+                "AP " + (if (ctx.state.autoStop && ctx.state.mode == CameraMode.S)"AUTO " else "") +
+                    ctx.actions.vm.stopLabel
+            } ?: "LENS"
     val focalRaw = caps?.focalLengthLabel ?: "24mm"
     val focalNumber = focalRaw.replace("mm", "", ignoreCase = true)
 
     val clickMod =
         if (ctx.enabled) {
             Modifier.clickable {
-                ctx.actions.vm.adjust("LENS", 1)
+                ctx.actions.vm.panel("AP")
                 ctx.actions.vm.playCue(MechanicalCue.MODULE_CLICK)
                 HapticFeedbackController.moduleClick(view)
             }

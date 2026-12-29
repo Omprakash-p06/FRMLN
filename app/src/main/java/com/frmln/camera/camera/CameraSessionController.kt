@@ -25,12 +25,12 @@ import android.view.Surface
 import com.frmln.camera.gpu.GpuState
 import com.frmln.camera.ui.CameraMode
 import com.frmln.camera.ui.CameraUiState
+import com.frmln.camera.ui.advise
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.Executor
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 @Suppress("TooManyFunctions")
 internal class CameraSessionController(
@@ -186,12 +186,18 @@ internal class CameraSessionController(
                 if (caps.maxAfRegions > 0) set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(it))
                 if (caps.maxAeRegions > 0) set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(it))
             }
+            set(CaptureRequest.CONTROL_AWB_MODE, controls.wb)
             expose(controls)
         }
     }
 
     private fun gain(index: Int) = Math.pow(2.0, (index - baseIndex) * (caps.aeCompensationStep ?: 0f).toDouble())
 
+    private var meterStop: Float? = null
+
+    @Volatile var clipped = false
+
+    @Volatile var currentStop: Float? = null
     private var baseIndex = 0
 
     private fun CaptureRequest.Builder.expose(controls: CameraUiState) {
@@ -199,21 +205,30 @@ internal class CameraSessionController(
             set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, controls.evIndex)
         } else {
             val time = controls.shutter
+            val stops = caps.availableApertures
+            val wide = stops.minOrNull() ?: 1f
+            val scale = wide / (meterStop ?: wide)
             val auto =
-                (iso * exposure.toDouble() / time * gain(controls.evIndex)).roundToInt().coerceIn(
+                advise(
+                    stops,
+                    iso * exposure.toDouble() / time * gain(controls.evIndex) * scale * scale,
                     checkNotNull(caps.sensitivityRange),
+                    stops.getOrNull(controls.stop)?.takeUnless {
+                        controls.autoStop && controls.mode == CameraMode.S
+                    },
                 )
+            clipped = controls.mode == CameraMode.S && auto.clipped
             set(CaptureRequest.CONTROL_AE_MODE, 0)
             set(CaptureRequest.SENSOR_EXPOSURE_TIME, time)
             set(CaptureRequest.SENSOR_FRAME_DURATION, maxOf(time, 33_333_333L))
             set(
                 CaptureRequest.SENSOR_SENSITIVITY,
-                if (controls.mode == CameraMode.S) auto else controls.sensitivity,
+                if (controls.mode == CameraMode.S) controls.fixedIso ?: auto.iso else controls.sensitivity,
             )
             if (caps.hasVariableAperture) {
                 set(
                     CaptureRequest.LENS_APERTURE,
-                    caps.availableApertures[controls.stop],
+                    auto.stop,
                 )
             }
         }
@@ -227,8 +242,10 @@ internal class CameraSessionController(
                 r: TotalCaptureResult,
             ) {
                 if (s != session) return
-                if (state.mode == CameraMode.P) {
-                    baseIndex = state.evIndex
+                currentStop = r.get(CaptureResult.LENS_APERTURE)
+                if (q.get(CaptureRequest.CONTROL_AE_MODE) != 0) {
+                    meterStop = currentStop
+                    baseIndex = q.get(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0
                     exposure = r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: exposure
                     iso = r.get(CaptureResult.SENSOR_SENSITIVITY) ?: iso
                 }
