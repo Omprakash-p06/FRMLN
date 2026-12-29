@@ -26,6 +26,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val AUTO_METER_UI_INTERVAL_MS = 400L
 
 /**
  * Holds [CameraUiState] and owns the [WebGpuDispatcher] and [GpuSelfTest] gate.
@@ -43,18 +46,47 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     var bins by mutableStateOf(IntArray(256))
 
+    var stopLabel by mutableStateOf("")
+
+    private var lastMeterUiMs = 0L
+
     fun updateMeter() {
+        stopLabel = controller?.currentStop?.let { "f/$it" + if (controller?.clipped == true)" !" else "" }.orEmpty()
         val (time, iso) = controller?.reading ?: return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastMeterUiMs < AUTO_METER_UI_INTERVAL_MS) return
+        lastMeterUiMs = now
         _uiState.update { s ->
             when (s.mode) {
-                CameraMode.P ->
-                    s.copy(
-                        shutter = time,
-                        sensitivity = iso,
-                        shutterDisplay = shutterText(time),
-                        isoDisplay = iso.toString(),
-                    )
-                CameraMode.S -> s.copy(sensitivity = iso, isoDisplay = iso.toString())
+                CameraMode.P -> {
+                    val caps = s.capabilities
+                    val shutters = ExposureLadders.availableShutters(caps?.exposureTimeRangeNs)
+                    val isos = ExposureLadders.availableIsos(caps?.sensitivityRange)
+                    val snappedShutter = shutters[ExposureLadders.closestShutterIndex(shutters, time)]
+                    val snappedIso = isos[ExposureLadders.closestIsoIndex(isos, iso)]
+                    if (snappedShutter == s.shutter && snappedIso == s.sensitivity) {
+                        s
+                    } else {
+                        s.copy(
+                            shutter = snappedShutter,
+                            sensitivity = snappedIso,
+                            shutterDisplay = shutterText(snappedShutter),
+                            isoDisplay = snappedIso.toString(),
+                        )
+                    }
+                }
+                CameraMode.S -> {
+                    val isos = ExposureLadders.availableIsos(s.capabilities?.sensitivityRange)
+                    val snappedIso = isos[ExposureLadders.closestIsoIndex(isos, iso)]
+                    if (snappedIso == s.sensitivity) {
+                        s
+                    } else {
+                        s.copy(
+                            sensitivity = snappedIso,
+                            isoDisplay = snappedIso.toString(),
+                        )
+                    }
+                }
                 CameraMode.M -> s
             }
         }
@@ -65,9 +97,23 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState =
         MutableStateFlow(
             CameraUiState(
+                deck =
+                    runCatching {
+                        prefs.getString("deck", "")!!.split(",").map {
+                            Tool.valueOf(it)
+                        }.also { require(it.size == 2 && it.distinct().size == 2) }
+                    }.getOrDefault(listOf(Tool.WB, Tool.GRID)),
+                gridEnabled = prefs.getBoolean("grid", false),
+                assists =
+                    Tool.entries
+                        .filter { it.name in prefs.getStringSet("assists", emptySet()).orEmpty() }.toSet(),
                 ratio =
                     runCatching {
-                        FramelineRatio.valueOf(prefs.getString("ratio", FramelineRatio.THREE_TWO.name) ?: "")
+                        val saved =
+                            FramelineRatio.valueOf(
+                                prefs.getString("ratio", FramelineRatio.THREE_TWO.name) ?: "",
+                            )
+                        if (saved in FramelineRatio.curtainOrder()) saved else FramelineRatio.THREE_TWO
                     }.getOrDefault(FramelineRatio.THREE_TWO),
                 captureFormat =
                     runCatching {
@@ -91,12 +137,24 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             ),
         )
     private var controller: CameraSessionController? = null
+    private var activeTexture: SurfaceTexture? = null
+    private val multiFrame =
+        com.frmln.camera.camera.MultiFrameOrchestrator(
+            scope = viewModelScope,
+            currentState = { _uiState.value },
+            updateState = { block -> _uiState.update(block) },
+            applyCameraState = { s -> controller?.update(s) },
+            fireCapture = ::fireSingleCapture,
+        )
     private val store = CaptureStore(application, webGpuDispatcher.dispatcher)
     private val io = CoroutineScope(Dispatchers.IO)
 
     fun clearNotice() {
         _uiState.update { state ->
-            val transient = state.notice.endsWith("saved") || state.notice.startsWith("Switch MODE")
+            val transient =
+                state.notice.endsWith("saved") ||
+                    state.notice.startsWith("Switch MODE") ||
+                    state.notice.startsWith("LENS ")
             if (transient) state.copy(notice = "") else state
         }
     }
@@ -127,9 +185,18 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private val location = com.frmln.camera.camera.LocationProvider(application)
+
+    fun geo(enabled: Boolean) {
+        _uiState.update { it.copy(geo = enabled) }
+        location.refresh(enabled)
+    }
+
     fun attach(texture: SurfaceTexture) {
-        detach()
+        activeTexture = texture
+        detach(keepTexture = true)
         val state = _uiState.value
+        location.refresh(state.geo)
         if (state.capabilities?.largestRawSize == null) return
         _uiState.update { it.copy(notice = "", captureProgress = 0f, processingProgress = 0f) }
         controller =
@@ -149,15 +216,68 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             ) { message, saved, busy ->
                 android.util.Log.i("FRMLN", message)
                 _uiState.update {
-                    it.copy(notice = message, busy = busy, rollCount = it.rollCount + if (saved) 1 else 0)
+                    it.copy(
+                        c2paStatus = store.status, notice = message, busy = busy,
+                        rollCount = it.rollCount + if (saved) 1 else 0,
+                    )
                 }
             }.also { it.start(texture) }
     }
 
-    fun detach() {
+    fun detach(keepTexture: Boolean = false) {
+        multiFrame.cancelAll()
+        if (!keepTexture) activeTexture = null
+        location.refresh(false)
         controller?.close()
         controller = null
         _uiState.update { it.copy(busy = false) }
+    }
+
+    fun cycleLens() {
+        val state = _uiState.value
+        if (state.busy || state.lenses.size <= 1) return
+        val currentIdx = state.lenses.indexOfFirst { it.cameraId == state.capabilities?.cameraId }.coerceAtLeast(0)
+        val nextLens = state.lenses[(currentIdx + 1) % state.lenses.size]
+        selectLens(nextLens)
+    }
+
+    fun selectLens(lens: com.frmln.camera.camera.CameraCapabilities) {
+        val state = _uiState.value
+        if (state.busy || state.capabilities?.cameraId == lens.cameraId) return
+        prefs.edit { putString("lens_id", lens.cameraId) }
+        _uiState.update {
+            it.copy(
+                capabilities = lens,
+                busy = true,
+                focus = -1f,
+                focusDisplay = "AUTO",
+                evIndex = 0,
+                evDisplay = "0",
+                stop = 0,
+                autoStop = true,
+                notice = "LENS ${lens.focalLengthLabel.uppercase()}",
+            )
+        }
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+        val texture = activeTexture
+        val previous = controller
+        controller = null
+        if (previous != null && texture != null) {
+            previous.closeAsync {
+                if (activeTexture === texture) {
+                    attach(texture)
+                } else {
+                    _uiState.update { it.copy(busy = false) }
+                }
+            }
+        } else {
+            previous?.close()
+            if (texture != null) {
+                attach(texture)
+            } else {
+                _uiState.update { it.copy(busy = false) }
+            }
+        }
     }
 
     fun focus(
@@ -167,14 +287,79 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         controller?.focus(u, v)
     }
 
-    fun controls(value: CameraUiState) {
+    fun panel(name: String = "") {
+        _uiState.update { it.copy(panel = name) }
+    }
+
+    fun applyTools(next: CameraUiState) {
+        prefs.edit {
+            putString("deck", next.deck.joinToString(","))
+            putStringSet("assists", next.assists.map { it.name }.toSet())
+            putBoolean("grid", next.gridEnabled)
+            putString("ratio", next.ratio.name)
+            putString("look", next.look.name)
+        }
+        controls(next.copy(panel = ""), true)
+        playCue(MechanicalCue.MODULE_CLICK)
+    }
+
+    fun controls(
+        input: CameraUiState,
+        preserve: Boolean = false,
+    ) {
+        val value = if (preserve)input else input.copy(recipe = null, fixedIso = null)
         _uiState.value = value
         controller?.update(value)
     }
 
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
 
+    private val cubes = CubeStore(application.filesDir)
+    var lutTitles by mutableStateOf(emptyMap<String, String>())
+    var lutMessage by mutableStateOf("")
+    private var loading = false
+
+    fun changeCube(action: CubeStore.() -> String) {
+        if (loading)return
+        loading = true
+        viewModelScope.launch {
+            try {
+                val (id, cube) =
+                    withContext(Dispatchers.IO) {
+                        val id = cubes.action()
+                        id to if (id.isEmpty())null else cubes.read(id)
+                    }
+                prefs.edit { putString("cube", id) }
+                _uiState.update { it.copy(lutId = id, cube = cube) }
+                lutMessage = cube?.let { it.title + " / " + it.n }.orEmpty()
+            } catch (e: java.io.IOException) {
+                lutMessage = e.message ?: "File unavailable"
+            } catch (e: org.json.JSONException) {
+                lutMessage = "Invalid metadata: " + e.message
+            } catch (e: SecurityException) {
+                lutMessage = "Access denied: " + e.message
+            } catch (e: IllegalArgumentException) {
+                lutMessage = e.message ?: "Invalid table"
+            } catch (e: IllegalStateException) {
+                lutMessage = e.message ?: "Cannot read LUT"
+            } finally {
+                lutTitles =
+                    withContext(Dispatchers.IO) {
+                        cubes.ids().associateWith { runCatching { cubes.title(it) }.getOrDefault("Invalid LUT") }
+                    }
+                loading = false
+            }
+        }
+    }
+
+    fun mix(value: Int) {
+        prefs.edit { putInt("mix", value) }
+        _uiState.update { it.copy(mix = value) }
+    }
+
     init {
+        _uiState.update { it.copy(mix = prefs.getInt("mix", it.mix)) }
+        changeCube { prefs.getString("cube", "").orEmpty() }
         runGpuSelfTest()
     }
 
@@ -197,9 +382,19 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun probeCameraCapabilities(cameraManager: CameraManager) {
         when (val result = CameraCapabilityProbe.probe(cameraManager)) {
             is CameraProbeResult.Ready -> {
+                val savedLensId = prefs.getString("lens_id", null)
+                val chosen =
+                    result.availableLenses.firstOrNull { it.cameraId == savedLensId }
+                        ?: result.capabilities
+                android.util.Log.i(
+                    "FRMLN",
+                    "Lenses discovered: " +
+                        result.availableLenses.joinToString { "${it.focalLengthLabel}(id=${it.cameraId})" },
+                )
                 _uiState.update { state ->
                     state.copy(
-                        capabilities = result.capabilities,
+                        capabilities = chosen,
+                        lenses = result.availableLenses,
                         rawUnsupportedMessage = null,
                     )
                 }
@@ -354,8 +549,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleGrid() {
-        _uiState.update(CameraUiReducer::toggleGrid)
-        audioEngine.play(MechanicalCue.MODULE_CLICK)
+        applyTools(CameraUiReducer.toggleGrid(_uiState.value).copy(recipe = null))
     }
 
     fun onVolumeUpPressed() {
@@ -368,20 +562,67 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun toggleAeb() {
+        val next = !_uiState.value.aebEnabled
+        if (next) multiFrame.stopIntervalometer()
+        _uiState.update {
+            it.copy(
+                aebEnabled = next,
+                notice = if (next) "AEB -1 / 0 / +1 EV ON" else "AEB OFF",
+                panel = "",
+            )
+        }
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+    }
+
+    fun configureIntervalometer(
+        intervalSeconds: Int,
+        totalShots: Int,
+    ) {
+        val clean =
+            com.frmln.camera.camera.IntervalometerController.Config(intervalSeconds, totalShots).clamped()
+        _uiState.update {
+            it.copy(intervalSeconds = clean.intervalSeconds, intervalShots = clean.totalShots)
+        }
+    }
+
+    fun startIntervalometer() {
+        val s = _uiState.value
+        multiFrame.startOrStopIntervalometer(s.intervalSeconds, s.intervalShots)
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+    }
+
     fun onShutterPressed() {
+        when {
+            _uiState.value.intervalRunning -> {
+                multiFrame.stopIntervalometer()
+                _uiState.update { it.copy(notice = "Interval stopped") }
+            }
+            _uiState.value.aebEnabled -> multiFrame.runAebBracket()
+            else -> fireSingleCapture()
+        }
+    }
+
+    private fun fireSingleCapture(
+        overrideState: CameraUiState? = null,
+        baseTimestamp: String? = null,
+        aebOffset: Int? = null,
+    ) {
         val camera = controller ?: return
-        val state = _uiState.value
+        val state = overrideState ?: _uiState.value
         if (state.isShutterEnabled) {
             audioEngine.play(MechanicalCue.SHUTTER)
-            _uiState.value =
-                state.copy(
+            _uiState.update {
+                it.copy(
                     busy = true,
-                    notice = "Capturing",
+                    notice = aebOffset?.let { off -> "AEB ${if (off > 0) "+$off" else "$off"} EV" } ?: "Capturing",
                     captureProgress = 0.15f,
                     processingProgress = 0f,
-                    capturePulseId = state.capturePulseId + 1,
+                    capturePulseId = it.capturePulseId + 1,
                 )
-            camera.shoot(state, engine)
+            }
+            camera.shoot(state.copy(gps = location.fresh()), engine, baseTimestamp, aebOffset)
+            location.refresh(state.geo)
         }
     }
 

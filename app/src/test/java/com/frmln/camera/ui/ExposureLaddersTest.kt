@@ -54,11 +54,11 @@ class ExposureLaddersTest {
     @Test
     fun curtainOrderIncreasesMonotonicallyInPortraitHeight() {
         val order = FramelineRatio.curtainOrder()
-        assertEquals(FramelineRatio.entries.size, order.size)
+        assertEquals(4, order.size)
         for (i in 1 until order.size) {
             assertTrue(order[i].portraitHeightRatio > order[i - 1].portraitHeightRatio)
         }
         assertEquals(FramelineRatio.ONE_ONE, order.first())
-        assertEquals(FramelineRatio.TWO_ONE, order.last())
+        assertEquals(FramelineRatio.THREE_TWO, order.last())
     }
 }

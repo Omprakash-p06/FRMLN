@@ -137,6 +137,8 @@ def main() -> None:
     _write_wav(raw_dir / "frmln_shutter.wav", _synth_shutter(), TARGET_PEAK_DBFS)
     _write_wav(raw_dir / "frmln_module_click.wav", _synth_module_click(), TARGET_PEAK_DBFS)
     _write_wav(raw_dir / "frmln_dial_tick.wav", _synth_dial_tick(), TICK_PEAK_DBFS)
+    discard = _damped_burst(duration_ms=18.0, freqs=[(420.0, 1.0, 5.0)], noise_amp=0.1, noise_decay_ms=2, seed=502)
+    _write_wav(raw_dir / "frmln_discard.wav", discard, TARGET_PEAK_DBFS)
     _write_wav(raw_dir / "frmln_drawer_latch.wav", _synth_drawer_latch(), TARGET_PEAK_DBFS)
 
     # Pitch-stepped frameline mask detents (compact 1:1 highest -> wide 2:1 deepest)

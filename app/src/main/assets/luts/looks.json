@@ -1,0 +1,53 @@
+[
+  {
+    "version": 1,
+    "title": "NEUT",
+    "p": 1.24,
+    "m": 0.18,
+    "domain": [
+      0,
+      1
+    ],
+    "asset": "NEUT.f32",
+    "mixer": [
+      0.2126729,
+      0.7151522,
+      0.0721749
+    ],
+    "sha256": "dad3b519edea34c361189fe22cd3d606438f2a8478196da2175b06cde0ec269b"
+  },
+  {
+    "version": 1,
+    "title": "CHRM",
+    "p": 1.13,
+    "m": 0.205,
+    "domain": [
+      0,
+      1
+    ],
+    "asset": "CHRM.f32",
+    "mixer": [
+      0.2126729,
+      0.7151522,
+      0.0721749
+    ],
+    "sha256": "47c7f4d939886379e3edbe3c374e5367158faf64146aaecb00cd5dee8753bdd2"
+  },
+  {
+    "version": 1,
+    "title": "MONO",
+    "p": 1.43,
+    "m": 0.16,
+    "domain": [
+      0,
+      1
+    ],
+    "asset": "MONO.f32",
+    "mixer": [
+      0.34,
+      0.56,
+      0.1
+    ],
+    "sha256": "70f556e0ae148a997f8182524a651c5f9c417e25bd938dde9b566afb5e68af32"
+  }
+]

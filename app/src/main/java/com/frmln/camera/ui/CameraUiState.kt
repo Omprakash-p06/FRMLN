@@ -86,17 +86,17 @@ enum class FramelineRatio(
         get() = longSide.toFloat() / shortSide.toFloat()
 
     fun step(delta: Int): FramelineRatio {
-        val count = entries.size
-        val nextIndex = ((ordinal + delta) % count + count) % count
-        return entries[nextIndex]
+        val ladder = curtainOrder()
+        val idx = ladder.indexOf(this).takeIf { it >= 0 } ?: ladder.lastIndex
+        val nextIndex = ((idx + delta) % ladder.size + ladder.size) % ladder.size
+        return ladder[nextIndex]
     }
 
     companion object {
         /**
-         * Ordered from shortest vertical viewfinder curtain (1:1) to tallest (1:2).
+         * Native RAW-compatible photographic ratios ordered from shortest (1:1) to tallest (2:3).
          */
-        fun curtainOrder(): List<FramelineRatio> =
-            listOf(ONE_ONE, SEVEN_SIX, FOUR_THREE, THREE_TWO, SIXTEEN_NINE, TWO_ONE)
+        fun curtainOrder(): List<FramelineRatio> = listOf(ONE_ONE, SEVEN_SIX, FOUR_THREE, THREE_TWO)
     }
 }
 
@@ -121,6 +121,7 @@ sealed interface PermissionState {
 data class CameraUiState(
     val permissionState: PermissionState = PermissionState.Checking,
     val capabilities: CameraCapabilities? = null,
+    val lenses: List<CameraCapabilities> = emptyList(),
     val rawUnsupportedMessage: String? = null,
     val gpuState: GpuState = GpuState.Unknown,
     val mode: CameraMode = CameraMode.P,
@@ -147,7 +148,25 @@ data class CameraUiState(
     val isoDisplay: String = "400",
     val focusDisplay: String = "AUTO",
     val c2paStatus: C2paBadgeStatus = C2paBadgeStatus.UNSIGNED,
+    val geo: Boolean = false,
+    val gps: android.location.Location? = null,
+    val cube: Cube? = null,
+    val mix: Int = 100,
+    val lutId: String = "",
+    val recipe: Recipe? = null,
+    val autoStop: Boolean = true,
+    val fixedIso: Int? = null,
+    val assists: Set<Tool> = emptySet(),
+    val deck: List<Tool> = listOf(Tool.WB, Tool.GRID),
+    val panel: String = "",
+    val wb: Int = 1,
     val gridEnabled: Boolean = false,
+    val aebEnabled: Boolean = false,
+    val aebStatusLabel: String = "",
+    val intervalSeconds: Int = 5,
+    val intervalShots: Int = 10,
+    val intervalRunning: Boolean = false,
+    val intervalStatusLabel: String = "",
     val rollCount: Int = 0,
     val lastShutterTriggerCount: Int = 0,
 ) {
@@ -193,19 +212,24 @@ object CameraUiReducer {
         format: CaptureFormat,
     ): CameraUiState = state.copy(captureFormat = format)
 
-    fun cycleMode(state: CameraUiState): CameraUiState = state.copy(mode = state.mode.next())
+    fun cycleMode(state: CameraUiState): CameraUiState =
+        state.copy(
+            mode = state.mode.next(),
+            autoStop = true,
+            fixedIso = null,
+        )
 
-    fun cycleLook(state: CameraUiState): CameraUiState = state.copy(look = state.look.next())
+    fun cycleLook(state: CameraUiState): CameraUiState = state.copy(recipe = null, look = state.look.next())
 
     fun setLook(
         state: CameraUiState,
         look: LookId,
-    ): CameraUiState = state.copy(look = look)
+    ): CameraUiState = state.copy(recipe = null, look = look)
 
     fun setRatio(
         state: CameraUiState,
         ratio: FramelineRatio,
-    ): CameraUiState = state.copy(ratio = ratio)
+    ): CameraUiState = state.copy(recipe = null, ratio = ratio)
 
     fun setSettingsOpen(
         state: CameraUiState,
@@ -225,7 +249,7 @@ object CameraUiReducer {
     fun stepRatio(
         state: CameraUiState,
         delta: Int = 1,
-    ): CameraUiState = state.copy(ratio = state.ratio.step(delta))
+    ): CameraUiState = state.copy(recipe = null, ratio = state.ratio.step(delta))
 
     fun toggleGrid(state: CameraUiState): CameraUiState = state.copy(gridEnabled = !state.gridEnabled)
 

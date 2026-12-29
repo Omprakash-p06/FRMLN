@@ -25,12 +25,12 @@ import android.view.Surface
 import com.frmln.camera.gpu.GpuState
 import com.frmln.camera.ui.CameraMode
 import com.frmln.camera.ui.CameraUiState
+import com.frmln.camera.ui.advise
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.Executor
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 @Suppress("TooManyFunctions")
 internal class CameraSessionController(
@@ -88,11 +88,26 @@ internal class CameraSessionController(
         val sizes =
             checkNotNull(c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP))
                 .getOutputSizes(SurfaceTexture::class.java)
+        val sensorW = dimensions.first.toFloat()
+        val sensorH = dimensions.second.toFloat()
+        val sensorRatio = sensorW / sensorH
+        // Camera2 SurfaceTexture sizes are landscape (width >= height); pick full-HD+ matching sensor aspect
+        // up to 2048x1536 so portrait 1080p viewfinders render at 1:1+ native pixel sharpness.
+        val candidates =
+            sizes.filter { it.width <= 2048 && it.height <= 1536 }
+                .ifEmpty { sizes.toList() }
         val size =
-            sizes.filter {
-                it.width <= 1920
-            }.minByOrNull { abs(it.width * 3 - it.height * 4) * 10000 - it.width } ?: sizes.last()
+            candidates.minByOrNull { s ->
+                val aspectDiff = abs(s.width.toFloat() / s.height.toFloat() - sensorRatio)
+                val aspectBucket = if (aspectDiff < 0.03f) 0 else (aspectDiff * 1000).toInt()
+                aspectBucket * 100_000 - s.width * s.height
+            } ?: sizes.first()
         previewSize = size.width to size.height
+        android.util.Log.i(
+            "FRMLN",
+            "Camera id=${caps.cameraId} (${caps.focalLengthLabel}) OIS=${caps.supportsOpticalStabilization} " +
+                "Preview ${size.width}x${size.height} RAW ${dimensions.first}x${dimensions.second}",
+        )
         texture.setDefaultBufferSize(size.width, size.height)
         preview = Surface(texture)
         orientation.enable()
@@ -146,6 +161,8 @@ internal class CameraSessionController(
                         return
                     }
                     session = active
+                    attempts = 0
+                    notify("", false, false)
                     repeatPreview()
                 }
 
@@ -170,7 +187,9 @@ internal class CameraSessionController(
         val type = if (still) CameraDevice.TEMPLATE_STILL_CAPTURE else CameraDevice.TEMPLATE_PREVIEW
         return checkNotNull(device).createCaptureRequest(type).apply {
             addTarget(if (still) checkNotNull(reader).surface else preview)
+            set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
             set(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE, 1)
+            applyStabilization()
             val controls = shot?.state ?: state
             val manual = controls.focus >= 0
             set(
@@ -186,12 +205,35 @@ internal class CameraSessionController(
                 if (caps.maxAfRegions > 0) set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(it))
                 if (caps.maxAeRegions > 0) set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(it))
             }
+            if (c.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)?.contains(controls.wb) == true) {
+                set(CaptureRequest.CONTROL_AWB_MODE, controls.wb)
+            }
             expose(controls)
+        }
+    }
+
+    private fun CaptureRequest.Builder.applyStabilization() {
+        val oisModes = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+        if (oisModes?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON) == true) {
+            set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
+        }
+        val eisModes = c.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+        if (eisModes?.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF) == true) {
+            set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+        }
+        val antiBanding = c.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES)
+        if (antiBanding?.contains(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO) == true) {
+            set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, CaptureRequest.CONTROL_AE_ANTIBANDING_MODE_AUTO)
         }
     }
 
     private fun gain(index: Int) = Math.pow(2.0, (index - baseIndex) * (caps.aeCompensationStep ?: 0f).toDouble())
 
+    private var meterStop: Float? = null
+
+    @Volatile var clipped = false
+
+    @Volatile var currentStop: Float? = null
     private var baseIndex = 0
 
     private fun CaptureRequest.Builder.expose(controls: CameraUiState) {
@@ -199,21 +241,30 @@ internal class CameraSessionController(
             set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, controls.evIndex)
         } else {
             val time = controls.shutter
+            val stops = caps.availableApertures
+            val wide = stops.minOrNull() ?: 1f
+            val scale = wide / (meterStop ?: wide)
             val auto =
-                (iso * exposure.toDouble() / time * gain(controls.evIndex)).roundToInt().coerceIn(
+                advise(
+                    stops,
+                    iso * exposure.toDouble() / time * gain(controls.evIndex) * scale * scale,
                     checkNotNull(caps.sensitivityRange),
+                    stops.getOrNull(controls.stop)?.takeUnless {
+                        controls.autoStop && controls.mode == CameraMode.S
+                    },
                 )
+            clipped = controls.mode == CameraMode.S && auto.clipped
             set(CaptureRequest.CONTROL_AE_MODE, 0)
             set(CaptureRequest.SENSOR_EXPOSURE_TIME, time)
             set(CaptureRequest.SENSOR_FRAME_DURATION, maxOf(time, 33_333_333L))
             set(
                 CaptureRequest.SENSOR_SENSITIVITY,
-                if (controls.mode == CameraMode.S) auto else controls.sensitivity,
+                if (controls.mode == CameraMode.S) controls.fixedIso ?: auto.iso else controls.sensitivity,
             )
             if (caps.hasVariableAperture) {
                 set(
                     CaptureRequest.LENS_APERTURE,
-                    caps.availableApertures[controls.stop],
+                    auto.stop,
                 )
             }
         }
@@ -227,8 +278,10 @@ internal class CameraSessionController(
                 r: TotalCaptureResult,
             ) {
                 if (s != session) return
-                if (state.mode == CameraMode.P) {
-                    baseIndex = state.evIndex
+                currentStop = r.get(CaptureResult.LENS_APERTURE)
+                if (q.get(CaptureRequest.CONTROL_AE_MODE) != 0) {
+                    meterStop = currentStop
+                    baseIndex = q.get(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION) ?: 0
                     exposure = r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: exposure
                     iso = r.get(CaptureResult.SENSOR_SENSITIVITY) ?: iso
                 }
@@ -288,13 +341,15 @@ internal class CameraSessionController(
     fun shoot(
         value: CameraUiState,
         engine: com.frmln.camera.gpu.BandedDevelopEngine?,
+        baseTimestamp: String? = null,
+        aebOffset: Int? = null,
     ) {
         val rotation = (degrees + caps.sensorOrientationDeg) % 360
         val tag = listOf(1, 6, 3, 8)[rotation / 90]
         val pressed = android.os.SystemClock.elapsedRealtime()
         handler.post {
             val backend = engine.takeIf { !value.isRawOnly && value.gpuState is GpuState.Ready }
-            val pending = CaptureStore.Shot(value, c, tag, dimensions, backend)
+            val pending = CaptureStore.Shot(value, c, tag, dimensions, backend, baseTimestamp, aebOffset)
             when {
                 session == null -> notify("Camera unavailable", false, false)
                 shot == null && writing < 2 -> {
@@ -411,7 +466,7 @@ internal class CameraSessionController(
                 if (queued == null && shot == null) {
                     onProgress(1f, 1f)
                 }
-                notify(message, message.startsWith("DNG"), queued != null)
+                notify(message, message != "Save failed", queued != null)
             }
         }
     }
@@ -450,6 +505,17 @@ internal class CameraSessionController(
         reader?.close()
         reader = null
         reset()
+    }
+
+    fun closeAsync(onClosed: () -> Unit) {
+        orientation.disable()
+        closed = true
+        handler.post {
+            release()
+            if (::preview.isInitialized) preview.release()
+            thread.quitSafely()
+            Handler(android.os.Looper.getMainLooper()).post(onClosed)
+        }
     }
 
     override fun close() {

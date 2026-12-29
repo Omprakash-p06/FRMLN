@@ -12,11 +12,16 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -32,7 +37,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.frmln.camera.audio.HapticFeedbackController
 import kotlinx.coroutines.CoroutineScope
@@ -127,6 +135,7 @@ internal fun LiveFinder(
 ) {
     val scope = rememberCoroutineScope()
     val view = LocalView.current
+    val density = LocalDensity.current
     val targetHeight = CurtainLayoutMath.heightForRatio(state.ratio, bounds.widthPx, bounds.maxHeightPx)
     val curtainHeight = remember { Animatable(targetHeight) }
     var dragging by remember { mutableStateOf(false) }
@@ -141,25 +150,103 @@ internal fun LiveFinder(
     Box(
         modifier =
             modifier
+                .fillMaxSize()
+                .curtainStageDrag(
+                    bounds = bounds,
+                    currentRatio = state.ratio,
+                    onStart = { dragging = true },
+                    onDelta = { dy -> updateCurtainDrag(curtainHeight, dy, bounds, state.ratio, vm, view, scope) },
+                    onEnd = { dragging = false.also { settleCurtainDrag(curtainHeight, bounds, vm, view, scope) } },
+                ),
+    ) {
+        LiveFinderViewport(
+            state = state,
+            vm = vm,
+            feed = feed,
+            bounds = bounds,
+            curtainHeight = curtainHeight,
+            focusPoint = focusPoint,
+            animatedFlash = animatedFlash,
+            onFocusTap = { pos -> focusPoint = pos },
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
+        CurtainDragBar(
+            state = state,
+            dragging = dragging,
+            onTapStatus = { vm.setSettingsOpen(true) },
+            onTapBadge = { HapticFeedbackController.ratioDetent(view).also { vm.stepRatio(1) } },
+            onDragStart = { dragging = true },
+            onDragDelta = { dy -> updateCurtainDrag(curtainHeight, dy, bounds, state.ratio, vm, view, scope) },
+            onDragEnd = { dragging = false.also { settleCurtainDrag(curtainHeight, bounds, vm, view, scope) } },
+            modifier =
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .offset {
+                        val renderedH =
+                            max(curtainHeight.value, CurtainLayoutMath.minDragHeightPx(bounds.widthPx))
+                                .coerceAtMost(bounds.maxHeightPx)
+                        val seamAnchorPx = with(density) { 44.dp.roundToPx() }
+                        IntOffset(0, (renderedH.roundToInt() - seamAnchorPx).coerceAtLeast(0))
+                    },
+        )
+    }
+}
+
+private fun Modifier.curtainStageDrag(
+    bounds: CurtainBounds,
+    currentRatio: FramelineRatio,
+    onStart: () -> Unit,
+    onDelta: (Float) -> Unit,
+    onEnd: () -> Unit,
+): Modifier =
+    pointerInput(bounds, currentRatio) {
+        detectVerticalDragGestures(
+            onDragStart = { onStart() },
+            onDragEnd = { onEnd() },
+            onDragCancel = { onEnd() },
+        ) { change, dy ->
+            change.consume()
+            onDelta(dy)
+        }
+    }
+
+@Composable
+@Suppress("LongParameterList")
+private fun LiveFinderViewport(
+    state: CameraUiState,
+    vm: CameraViewModel,
+    feed: PreviewFeed,
+    bounds: CurtainBounds,
+    curtainHeight: Animatable<Float, *>,
+    focusPoint: Offset?,
+    animatedFlash: Float,
+    onFocusTap: (Offset) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier =
+            modifier
                 .fillMaxWidth()
                 .layout { measurable, constraints ->
                     val targetPx =
                         max(curtainHeight.value, CurtainLayoutMath.minDragHeightPx(bounds.widthPx))
                             .roundToInt()
                             .coerceIn(1, constraints.maxHeight.coerceAtLeast(1))
-                    val placeable = measurable.measure(constraints.copy(minHeight = targetPx, maxHeight = targetPx))
+                    val placeable =
+                        measurable.measure(constraints.copy(minHeight = targetPx, maxHeight = targetPx))
                     layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
                 }
                 .clipToBounds()
                 .background(Color.Black)
+                .rollGesture(vm)
                 .pointerInput(vm) {
                     detectTapGestures { pos ->
-                        focusPoint = pos
+                        onFocusTap(pos)
                         vm.focus(pos.x / size.width, pos.y / size.height)
                     }
                 },
     ) {
-        PreviewTextureLayer(feed = feed)
+        PreviewTextureLayer(feed, state)
         ViewfinderGuidesCanvas(
             state.ratio,
             state.gridEnabled,
@@ -167,16 +254,10 @@ internal fun LiveFinder(
             Color(state.accentTheme.colorArgb),
             animatedFlash,
         )
+        if (Tool.HISTO in state.assists) {
+            Histogram(vm, Modifier.align(Alignment.BottomEnd))
+        }
         NoticeChip(state.notice, Modifier.align(Alignment.BottomStart))
-        CurtainDragBar(
-            state = state,
-            onTapStatus = { vm.setSettingsOpen(true) },
-            onTapBadge = { HapticFeedbackController.ratioDetent(view).also { vm.stepRatio(1) } },
-            onDragStart = { dragging = true },
-            onDragDelta = { dy -> updateCurtainDrag(curtainHeight, dy, bounds, state.ratio, vm, view, scope) },
-            onDragEnd = { dragging = false.also { settleCurtainDrag(curtainHeight, bounds, vm, view, scope) } },
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
     }
 }
 
@@ -203,8 +284,8 @@ private fun LiveFinderEffects(
         }
     }
     LaunchedEffect(notice) {
-        if (notice.endsWith("saved") || notice.startsWith("Switch MODE")) {
-            delay(1500)
+        if (notice.endsWith("saved") || notice.startsWith("Switch MODE") || notice.startsWith("LENS ")) {
+            delay(1400)
             vm.clearNotice()
         }
     }
@@ -225,7 +306,10 @@ private fun rememberShutterFlashAlpha(pulseId: Int): Float {
 }
 
 @Composable
-private fun PreviewTextureLayer(feed: PreviewFeed) {
+private fun PreviewTextureLayer(
+    feed: PreviewFeed,
+    state: CameraUiState,
+) {
     AndroidView(
         factory = { ctx ->
             TextureView(ctx).apply {
@@ -233,7 +317,19 @@ private fun PreviewTextureLayer(feed: PreviewFeed) {
                 feed.view = this
             }
         },
-        update = { tv -> feed.applyCenterCrop(tv.width, tv.height) },
+        update = { tv ->
+            feed.applyCenterCrop(tv.width, tv.height)
+            if (android.os.Build.VERSION.SDK_INT >= 33 && tv.tag != false) {
+                runCatching {
+                    val grade = tv.tag as? PreviewGrade ?: PreviewGrade(tv).also { tv.tag = it }
+                    grade.apply(tv, state)
+                }.onFailure {
+                    tv.tag = false
+                    tv.setRenderEffect(null)
+                    android.util.Log.w("FRMLN", "Preview effect unavailable", it)
+                }
+            }
+        },
         modifier = Modifier.fillMaxSize(),
     )
 }
@@ -249,7 +345,8 @@ private fun updateCurtainDrag(
     scope: CoroutineScope,
 ) {
     val minH = CurtainLayoutMath.minDragHeightPx(bounds.widthPx)
-    val nextH = (curtainHeight.value + dy).coerceIn(minH, bounds.maxHeightPx)
+    val maxH = max(bounds.maxHeightPx, bounds.widthPx * FramelineRatio.THREE_TWO.portraitHeightRatio)
+    val nextH = (curtainHeight.value + dy).coerceIn(minH, maxH)
     scope.launch { curtainHeight.snapTo(nextH) }
     val live = CurtainLayoutMath.liveDetentRatio(nextH, bounds.widthPx, bounds.maxHeightPx)
     if (live != null && live != currentRatio) {
@@ -279,3 +376,34 @@ private fun settleCurtainDrag(
         }
     }
 }
+
+@Composable
+private fun Histogram(
+    vm: CameraViewModel,
+    modifier: Modifier = Modifier,
+) {
+    androidx.compose.foundation.Canvas(
+        modifier.then(Modifier.padding(bottom = 56.dp)).size(110.dp, 48.dp),
+    ) {
+        val bins = vm.bins
+        val peak = kotlin.math.ln(1f + bins.max().coerceAtLeast(1))
+        drawRect(Color.Black.copy(alpha = 0.55f))
+        bins.forEachIndexed { i, count ->
+            val x = size.width * i / bins.size
+            drawLine(
+                Color.White,
+                Offset(x, size.height),
+                Offset(x, size.height * (1f - kotlin.math.ln(1f + count) / peak)),
+            )
+        }
+    }
+}
+
+private fun Modifier.rollGesture(vm: CameraViewModel) =
+    this.pointerInput(vm) {
+        var distance = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { distance = if (it.x < 24.dp.toPx())0f else Float.NEGATIVE_INFINITY },
+            onDragEnd = { if (distance >= 64.dp.toPx())vm.panel("ROLL") },
+        ) { _, dx -> distance += dx }
+    }

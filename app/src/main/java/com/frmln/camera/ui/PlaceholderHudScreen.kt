@@ -75,55 +75,66 @@ fun PlaceholderHudScreen(
     actions: HudActions,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    BoxWithConstraints(
         modifier =
             modifier
                 .fillMaxSize()
                 .background(FrmlnColors.DeepBlack)
                 .navigationBarsPadding(),
     ) {
-        BoxWithConstraints(
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .background(FrmlnColors.DeepBlack),
-        ) {
-            val bounds =
-                CurtainBounds(
-                    widthPx = constraints.maxWidth.toFloat(),
-                    maxHeightPx = constraints.maxHeight.toFloat(),
+        // Compute one uniform modular block height so 2:3 live preview sits flush against the 4-row deck.
+        val unitWidth = maxWidth / DECK_TOTAL_UNITS
+        val twoThreeHeight = maxWidth * FramelineRatio.THREE_TWO.portraitHeightRatio
+        val deckUnitHeight =
+            ((maxHeight - twoThreeHeight) / DECK_TOTAL_ROWS)
+                .coerceIn(unitWidth * UNIT_CELL_MIN_HEIGHT_RATIO, unitWidth * UNIT_CELL_MAX_HEIGHT_RATIO)
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            BoxWithConstraints(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .background(FrmlnColors.DeepBlack),
+            ) {
+                val bounds =
+                    CurtainBounds(
+                        widthPx = constraints.maxWidth.toFloat(),
+                        maxHeightPx = constraints.maxHeight.toFloat(),
+                    )
+                ViewfinderStage(
+                    state = state,
+                    actions = actions,
+                    bounds = bounds,
                 )
-            ViewfinderStage(
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = state.settingsOpen,
+                    enter =
+                        fadeIn(tween(160, easing = LinearOutSlowInEasing)) +
+                            slideInVertically(tween(160, easing = LinearOutSlowInEasing)) { -it / 4 },
+                    exit =
+                        fadeOut(tween(130, easing = FastOutLinearInEasing)) +
+                            slideOutVertically(tween(130, easing = FastOutLinearInEasing)) { -it / 4 },
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    SettingsCurtainSheet(
+                        state = state,
+                        vm = actions.vm,
+                        onDismiss = { actions.vm.setSettingsOpen(false) },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+
+            ControlDeck(
                 state = state,
                 actions = actions,
-                bounds = bounds,
+                unitHeight = deckUnitHeight,
+                dimmed = state.settingsOpen,
             )
-
-            androidx.compose.animation.AnimatedVisibility(
-                visible = state.settingsOpen,
-                enter =
-                    fadeIn(tween(160, easing = LinearOutSlowInEasing)) +
-                        slideInVertically(tween(160, easing = LinearOutSlowInEasing)) { -it / 4 },
-                exit =
-                    fadeOut(tween(130, easing = FastOutLinearInEasing)) +
-                        slideOutVertically(tween(130, easing = FastOutLinearInEasing)) { -it / 4 },
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                SettingsCurtainSheet(
-                    state = state,
-                    vm = actions.vm,
-                    onDismiss = { actions.vm.setSettingsOpen(false) },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
         }
-
-        ControlDeck(
-            state = state,
-            actions = actions,
-            dimmed = state.settingsOpen,
-        )
+        InstrumentOverlays(state = state, vm = actions.vm)
     }
 }
 

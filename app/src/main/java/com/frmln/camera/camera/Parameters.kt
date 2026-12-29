@@ -59,7 +59,7 @@ internal fun parameters(
     val grid =
         map?.let { FloatArray(it.gainFactorCount).apply { it.copyGainFactors(this, 0) } }
             ?.takeIf { it.all { v -> v.isFinite() && v >= 1 } }
-    val p = FloatArray(32 + (grid?.size ?: 4))
+    val p = FloatArray(40 + (grid?.size ?: 4))
     levels(c, r, p)
     val n = r.neutral()
     repeat(3) { p[9 + it] = n[it].toFloat() }
@@ -79,7 +79,13 @@ internal fun parameters(
     repeat(9) { p[18 + it] = matrix[it / 3][it % 3].toFloat() }
     p[27] = look.toFloat()
     p[28] = (r.get(R.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100) / 100f
-    (grid ?: FloatArray(4) { 1f }).copyInto(p, 32)
+    (grid ?: FloatArray(4) { 1f }).copyInto(p, 40)
+    val profile = r.get(R.SENSOR_NOISE_PROFILE)
+    repeat(4) { i ->
+        val pair = profile?.getOrNull(i)
+        p[32] += (pair?.first?.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0001).toFloat() / 4
+        p[33] += (pair?.second?.takeIf { it.isFinite() }?.coerceAtLeast(1e-8) ?: 0.00001).toFloat() / 4
+    }
     require(p.all { it.isFinite() })
     return p
 }

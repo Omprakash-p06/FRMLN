@@ -2,6 +2,9 @@
 
 package com.frmln.camera.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -100,6 +104,7 @@ internal fun NoticeChip(
 @Suppress("LongParameterList")
 internal fun CurtainDragBar(
     state: CameraUiState,
+    dragging: Boolean,
     onTapStatus: () -> Unit,
     onTapBadge: () -> Unit,
     onDragStart: () -> Unit,
@@ -107,11 +112,22 @@ internal fun CurtainDragBar(
     onDragEnd: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val accent = Color(state.accentTheme.colorArgb)
+    val pillWidth by animateDpAsState(
+        targetValue = if (dragging) 112.dp else 88.dp,
+        animationSpec = tween(120),
+        label = "curtain_pill_width",
+    )
+    val pillColor by animateColorAsState(
+        targetValue = if (dragging) accent else FrmlnColors.TextPrimary,
+        animationSpec = tween(120),
+        label = "curtain_pill_color",
+    )
     Box(
         modifier =
             modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(88.dp)
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onDragStart = { onDragStart() },
@@ -122,47 +138,58 @@ internal fun CurtainDragBar(
                         onDragDelta(dragY)
                     }
                 }
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp),
     ) {
-        // Bottom-left compact status chip (symmetric with ratio badge; leaves top glass 100% clean)
+        // Seam sits at y = 44.dp inside this 88.dp hit band (44dp inside frame + 44dp below frame).
         BottomStatusChip(
             state = state,
             onClick = onTapStatus,
-            modifier = Modifier.align(Alignment.BottomStart),
+            modifier = Modifier.align(Alignment.TopStart).padding(top = 18.dp),
         )
 
-        // Centered white aspect-ratio curtain drag handle
         Box(
             modifier =
                 Modifier
-                    .align(Alignment.BottomCenter)
-                    .width(72.dp)
-                    .height(3.5.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(FrmlnColors.TextPrimary),
+                    .align(Alignment.TopCenter)
+                    .padding(top = 34.dp)
+                    .width(pillWidth)
+                    .height(if (dragging) 4.5.dp else 4.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(pillColor),
         )
 
-        // Bottom-right crisp dark ratio badge (e.g., 2:3, 3:4, 6:7, 1:1)
-        Box(
-            modifier =
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .background(FrmlnColors.DeepBlack)
-                    .clickable(onClick = onTapBadge)
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-        ) {
-            Text(
-                text = state.ratio.portraitBadgeLabel,
-                style =
-                    FrmlnTextStyles.PillLabel.copy(
-                        fontFamily = SansFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.sp,
-                        fontFeatureSettings = TABULAR_NUMERALS,
-                        color = FrmlnColors.TextPrimary,
-                    ),
-            )
-        }
+        RatioBadgeChip(
+            label = state.ratio.portraitBadgeLabel,
+            onClick = onTapBadge,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 18.dp),
+        )
+    }
+}
+
+@Composable
+private fun RatioBadgeChip(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier =
+            modifier
+                .background(FrmlnColors.DeepBlack)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = label,
+            style =
+                FrmlnTextStyles.PillLabel.copy(
+                    fontFamily = SansFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp,
+                    fontFeatureSettings = TABULAR_NUMERALS,
+                    color = FrmlnColors.TextPrimary,
+                ),
+        )
     }
 }
 
@@ -189,7 +216,7 @@ private fun BottomStatusChip(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Text(
-            text = "${state.look.label} · $formatTag",
+            text = "${state.look.label} · $formatTag${if (state.cube != null && state.mix > 0)" + LUT" else ""}",
             style =
                 FrmlnTextStyles.Telemetry.copy(
                     fontFamily = SansFamily,

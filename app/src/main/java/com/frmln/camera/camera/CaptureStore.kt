@@ -21,6 +21,20 @@ import java.util.Date
 import java.util.Locale
 
 internal class CaptureStore(private val context: Context, private val gpu: CoroutineDispatcher) {
+    @Volatile var status = com.frmln.camera.ui.C2paBadgeStatus.UNSIGNED
+
+    private fun sign(
+        file: File,
+        state: CameraUiState,
+        aebOffset: Int? = null,
+    ) {
+        status =
+            runCatching { PhotoCredentials.sign(file, state, aebOffset) }.onFailure {
+                android.util.Log.w("FRMLN", "Signing failed for " + file.extension, it)
+            }.getOrDefault(com.frmln.camera.ui.C2paBadgeStatus.UNSIGNED)
+        android.util.Log.i("FRMLN", file.extension + " " + status.label)
+    }
+
     private val writer = Mutex()
 
     private fun publish(
@@ -79,6 +93,7 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         )?.let { exif.setAttribute(ExifInterface.TAG_EXPOSURE_TIME, "$it/1000000000") }
         r.get(CaptureResult.LENS_APERTURE)?.let { exif.setAttribute(ExifInterface.TAG_F_NUMBER, it.toString()) }
         r.get(CaptureResult.LENS_FOCAL_LENGTH)?.let { exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH, it.toString()) }
+        state.gps?.let { exif.setGpsInfo(it) }
         exif.saveAttributes()
         ExifApp1Guard.verify(jpg)
     }
@@ -89,6 +104,8 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         val orientation: Int,
         val dimensions: Pair<Int, Int>,
         val engine: BandedDevelopEngine?,
+        val baseTimestamp: String? = null,
+        val aebOffset: Int? = null,
     )
 
     private fun writeDng(
@@ -102,6 +119,7 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         val (width, height) = shot.dimensions
         DngCreator(c, r).use { creator ->
             creator.setOrientation(orientation)
+            shot.state.gps?.let { creator.setLocation(it) }
             dng.outputStream().buffered().use { out ->
                 raw.inputStream().buffered().use { creator.writeInputStream(out, Size(width, height), it, 0) }
             }
@@ -127,8 +145,9 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         val engine = shot.engine
         val (width, height) = dimensions
         val ratio = state.ratio
-        val stamp = SimpleDateFormat("yyMMdd_HHmmss_SSS", Locale.US).format(Date())
-        val name = "FRMLN_${stamp}_${state.look.label}"
+        val stamp = shot.baseTimestamp ?: SimpleDateFormat("yyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val aebSuffix = shot.aebOffset?.let(MultiFrameController::suffixForOffset).orEmpty()
+        val name = "FRMLN_${stamp}_${state.look.label}$aebSuffix"
         val dng = File(context.cacheDir, "$name.dng")
         val jpg = File(context.cacheDir, "$name.jpg")
         try {
@@ -139,6 +158,7 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
                 android.util.Log.w("FRMLN", "No crop hint at $original bytes", it)
             }
             onProgress(if (engine == null) 0.65f else 0.22f)
+            sign(dng, state, shot.aebOffset)
             publish(dng, "$name.dng", "image/x-adobe-dng")
             if (engine == null) {
                 onProgress(1f)
@@ -152,12 +172,16 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
                 val active = region.copy(x = region.x + params[14].toInt(), y = region.y + params[15].toInt())
                 require(active.x + active.width <= width && active.y + active.height <= height)
                 withContext(gpu) {
-                    engine.render(raw, dimensions, active, params, jpg) { bandFraction ->
+                    val built = com.frmln.camera.ui.Directions.load(context, state.look)
+                    val config = params + FloatArray(6) + built.data
+                    val packed = state.cube?.pack(config, state.mix) ?: config
+                    engine.render(raw, dimensions, active, packed, jpg) { bandFraction ->
                         onProgress(0.28f + bandFraction * 0.56f)
                     }
                 }
                 onProgress(0.90f)
                 metadata(jpg, r, orientation, state)
+                sign(jpg, state, shot.aebOffset)
                 publish(jpg, "$name.jpg", "image/jpeg")
                 onProgress(1f)
                 "${state.look.label} · DNG + JPG saved"

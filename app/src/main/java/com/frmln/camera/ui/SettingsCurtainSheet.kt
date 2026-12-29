@@ -41,10 +41,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.frmln.camera.BuildConfig
 import com.frmln.camera.audio.HapticFeedbackController
 import com.frmln.camera.ui.theme.FrmlnColors
 import com.frmln.camera.ui.theme.FrmlnTextStyles
 import com.frmln.camera.ui.theme.SansFamily
+import com.frmln.camera.ui.theme.TABULAR_NUMERALS
 
 /**
  * Full-width hairline-bordered FRMLN settings sheet revealed by pulling the viewfinder curtain up.
@@ -57,7 +59,7 @@ internal fun SettingsCurtainSheet(
     modifier: Modifier = Modifier,
 ) {
     val accent = Color(state.accentTheme.colorArgb)
-    var editingCopyright by remember { mutableStateOf(false) }
+    var editingDeviceName by remember { mutableStateOf(false) }
 
     Column(
         modifier =
@@ -76,16 +78,17 @@ internal fun SettingsCurtainSheet(
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
         ) {
-            CopyrightSection(
+            DeviceNameSection(
                 label = state.copyrightLabel.ifBlank { "FRMLN CAMERA" },
-                onClick = { editingCopyright = true },
+                onClick = { editingDeviceName = true },
             )
             HorizontalHairline()
             FormatSection(selected = state.captureFormat, accent = accent, onSelect = vm::setCaptureFormat)
             HorizontalHairline()
             LookSectionRow(state.look, accent, vm::setLook)
             HorizontalHairline()
-            GridSectionRow(state.gridEnabled, accent, vm::toggleGrid)
+            GeoRow(vm, state)
+            Choice("User LUT") { vm.panel("LUT") }
             HorizontalHairline()
             SettingsOptionRow(
                 title = "VOLUME UP",
@@ -95,22 +98,21 @@ internal fun SettingsCurtainSheet(
                 onSelectIndex = { idx -> vm.setVolumeUpFunction(VolumeUpFunction.entries[idx]) },
             )
             HorizontalHairline()
-            AccentColorSection(
-                selected = state.accentTheme,
-                onSelect = vm::setAccentTheme,
-            )
+            AccentColorSection(selected = state.accentTheme, onSelect = vm::setAccentTheme)
+            HorizontalHairline()
+            DeveloperCreditFooter(accent = accent)
         }
     }
 
-    if (editingCopyright) {
-        CopyrightEditDialog(
+    if (editingDeviceName) {
+        DeviceNameEditDialog(
             initial = state.copyrightLabel,
             accent = accent,
-            onSave = { updated ->
-                vm.setCopyrightLabel(updated)
-                editingCopyright = false
+            onSave = {
+                vm.setCopyrightLabel(it)
+                editingDeviceName = false
             },
-            onDismiss = { editingCopyright = false },
+            onDismiss = { editingDeviceName = false },
         )
     }
 }
@@ -172,7 +174,7 @@ private fun KeepShootingHandle(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun CopyrightSection(
+private fun DeviceNameSection(
     label: String,
     onClick: () -> Unit,
 ) {
@@ -183,7 +185,7 @@ private fun CopyrightSection(
                 .clickable(onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 9.dp),
     ) {
-        Text(text = "COPYRIGHT", style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextSecondary))
+        Text(text = "DEVICE NAME", style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextSecondary))
         Spacer(modifier = Modifier.height(5.dp))
         Text(
             text = label,
@@ -196,6 +198,57 @@ private fun CopyrightSection(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.align(Alignment.CenterHorizontally),
         )
+    }
+}
+
+@Composable
+private fun DeveloperCreditFooter(accent: Color) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "FRMLN",
+                fontFamily = SansFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 11.sp,
+                letterSpacing = 1.6.sp,
+                color = accent,
+            )
+            Text(
+                text = "v${BuildConfig.VERSION_NAME}",
+                style =
+                    FrmlnTextStyles.Telemetry.copy(
+                        fontFeatureSettings = TABULAR_NUMERALS,
+                        color = FrmlnColors.TextSecondary,
+                    ),
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "BY",
+                style = FrmlnTextStyles.MicroLabel.copy(fontSize = 9.sp, color = FrmlnColors.TextMuted),
+            )
+            Text(
+                text = "OMPRAKASH PANDA",
+                fontFamily = SansFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 11.sp,
+                letterSpacing = 1.1.sp,
+                color = FrmlnColors.TextPrimary,
+            )
+        }
     }
 }
 
@@ -279,23 +332,6 @@ private fun LookSectionRow(
         selectedIndex = LookId.entries.indexOf(selected),
         accent = accent,
         onSelectIndex = { idx -> onSelect(LookId.entries[idx]) },
-    )
-}
-
-@Composable
-private fun GridSectionRow(
-    enabled: Boolean,
-    accent: Color,
-    onToggle: () -> Unit,
-) {
-    SettingsOptionRow(
-        title = "FRAMELINE GRID",
-        options = listOf("OFF", "3×3"),
-        selectedIndex = if (enabled) 1 else 0,
-        accent = accent,
-        onSelectIndex = { idx ->
-            if ((idx == 1) != enabled) onToggle()
-        },
     )
 }
 
@@ -386,7 +422,7 @@ private fun AccentColorSection(
 }
 
 @Composable
-private fun CopyrightEditDialog(
+private fun DeviceNameEditDialog(
     initial: String,
     accent: Color,
     onSave: (String) -> Unit,
@@ -396,13 +432,13 @@ private fun CopyrightEditDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = FrmlnColors.ModuleSurface,
-        title = { Text("EXIF Copyright", color = FrmlnColors.TextPrimary) },
+        title = { Text("Device Name", color = FrmlnColors.TextPrimary) },
         text = {
             OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it.take(48) },
                 singleLine = true,
-                placeholder = { Text("Author or camera name", color = FrmlnColors.TextMuted) },
+                placeholder = { Text("Camera or device name", color = FrmlnColors.TextMuted) },
             )
         },
         confirmButton = {

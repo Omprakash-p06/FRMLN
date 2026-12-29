@@ -29,18 +29,14 @@ object CurtainLayoutMath {
     }
 
     /**
-     * Ratios whose portrait heights fit distinctly within [maxViewfinderHeightPx] when dragging vertically.
+     * Use logical heights for every detent. Only the rendered viewport is capped.
      */
     fun verticalDragRatios(
         screenWidthPx: Float,
         maxViewfinderHeightPx: Float,
     ): List<FramelineRatio> {
         if (screenWidthPx <= 0f || maxViewfinderHeightPx <= 0f) return listOf(FramelineRatio.ONE_ONE)
-        val fitting =
-            FramelineRatio.curtainOrder().filter { ratio ->
-                screenWidthPx * ratio.portraitHeightRatio <= maxViewfinderHeightPx * HEIGHT_FIT_TOLERANCE
-            }
-        return fitting.ifEmpty { listOf(FramelineRatio.ONE_ONE) }
+        return FramelineRatio.curtainOrder()
     }
 
     /**
@@ -67,7 +63,7 @@ object CurtainLayoutMath {
         val candidates = verticalDragRatios(screenWidthPx, maxViewfinderHeightPx)
         val best =
             candidates.minByOrNull { ratio ->
-                abs(heightForRatio(ratio, screenWidthPx, maxViewfinderHeightPx) - dragHeightPx)
+                abs(screenWidthPx * ratio.portraitHeightRatio - dragHeightPx)
             } ?: FramelineRatio.THREE_TWO
         return CurtainSnap.Ratio(best)
     }
@@ -83,7 +79,7 @@ object CurtainLayoutMath {
         if (dragHeightPx < settingsThresholdPx(screenWidthPx)) return null
         val candidates = verticalDragRatios(screenWidthPx, maxViewfinderHeightPx)
         return candidates.minByOrNull { ratio ->
-            abs(heightForRatio(ratio, screenWidthPx, maxViewfinderHeightPx) - dragHeightPx)
+            abs(screenWidthPx * ratio.portraitHeightRatio - dragHeightPx)
         }
     }
 
@@ -102,7 +98,6 @@ object CurtainLayoutMath {
         return if (diff > MIN_MATTE_PX) diff * HALF else 0f
     }
 
-    private const val HEIGHT_FIT_TOLERANCE = 1.02f
     private const val MIN_MATTE_PX = 2f
     private const val HALF = 0.5f
 }

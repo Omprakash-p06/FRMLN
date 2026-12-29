@@ -4,13 +4,21 @@ import android.graphics.ImageFormat
 import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.os.Build
 import android.util.Size
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private const val FULL_FRAME_DIAGONAL_MM = 43.2666f
 private const val BLACK_LEVEL_CHANNEL_COUNT = 4
 private const val UNSIGNED_BYTE_MASK = 0xFF
+private const val FOCAL_DEDUP_TOLERANCE_MM = 2
+private const val MAIN_LENS_MIN_MM = 20
+private const val MAIN_LENS_MAX_MM = 30
+private const val MAIN_LENS_TARGET_MM = 24
+private val AUX_VENDOR_IDS = listOf("0", "1", "2", "3", "4", "5")
+private val SAMSUNG_EXTRA_IDS = listOf("52", "54", "56", "58")
 
 enum class DiagnosticSeverity { INFO, WARNING, ERROR }
 
@@ -125,7 +133,10 @@ data class CharacteristicsSnapshot(
 )
 
 sealed interface CameraProbeResult {
-    data class Ready(val capabilities: CameraCapabilities) : CameraProbeResult
+    data class Ready(
+        val capabilities: CameraCapabilities,
+        val availableLenses: List<CameraCapabilities> = listOf(capabilities),
+    ) : CameraProbeResult
 
     data class RawUnsupported(val diagnostics: List<CapabilityDiagnostic>) : CameraProbeResult
 
@@ -140,14 +151,19 @@ object CameraCapabilityProbe {
     const val CAPABILITY_MANUAL_SENSOR = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR
     const val CAPABILITY_MANUAL_POST_PROCESSING =
         CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_POST_PROCESSING
+    const val CAPABILITY_LOGICAL_MULTI_CAMERA =
+        CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA
     const val FACING_BACK = CameraCharacteristics.LENS_FACING_BACK
     const val OIS_MODE_ON = CameraCharacteristics.LENS_OPTICAL_STABILIZATION_MODE_ON
 
     fun probe(cameraManager: CameraManager): CameraProbeResult =
         try {
+            val candidateIds = discoverCandidateIds(cameraManager)
             val snapshots =
-                cameraManager.cameraIdList.map { id ->
-                    snapshotFromCharacteristics(id, cameraManager.getCameraCharacteristics(id))
+                candidateIds.mapNotNull { id ->
+                    runCatching {
+                        snapshotFromCharacteristics(id, cameraManager.getCameraCharacteristics(id))
+                    }.getOrNull()
                 }
             probeSnapshots(snapshots)
         } catch (e: CameraAccessException) {
@@ -156,26 +172,49 @@ object CameraCapabilityProbe {
             CameraProbeResult.ProbeError("Camera permission denied: ${e.message ?: "missing permission"}")
         }
 
+    private fun discoverCandidateIds(cameraManager: CameraManager): List<String> {
+        val ids = LinkedHashSet<String>()
+        val listed = cameraManager.cameraIdList.toList()
+        ids.addAll(listed)
+
+        val manufacturer = Build.MANUFACTURER.orEmpty()
+        if (!manufacturer.equals("nothing", ignoreCase = true)) {
+            listed.forEach { logicalId ->
+                runCatching {
+                    cameraManager.getCameraCharacteristics(logicalId).physicalCameraIds
+                }.getOrDefault(emptySet()).forEach { physId -> ids.add(physId) }
+            }
+        }
+        if (!manufacturer.equals("google", ignoreCase = true)) {
+            val extraIds =
+                if (manufacturer.equals("samsung", ignoreCase = true)) {
+                    AUX_VENDOR_IDS + SAMSUNG_EXTRA_IDS
+                } else {
+                    AUX_VENDOR_IDS
+                }
+            extraIds.forEach { id ->
+                if (id !in ids) {
+                    runCatching { cameraManager.getCameraCharacteristics(id) }.onSuccess { ids.add(id) }
+                }
+            }
+        }
+        return ids.toList()
+    }
+
     /**
-     * Pure selection and diagnostic evaluation over snapshots (JVM unit-testable).
+     * Pure selection, multi-lens deduplication, and diagnostic evaluation over snapshots (JVM unit-testable).
      */
     fun probeSnapshots(snapshots: List<CharacteristicsSnapshot>): CameraProbeResult {
         val rearCandidates = snapshots.filter { it.lensFacing == FACING_BACK }
-        val rawCandidates =
+        val evaluatedPairs =
             rearCandidates
-                .map { evaluateSnapshot(it) }
-                .filter { it.supportsRawSensor && it.largestRawSize != null }
+                .map { snap -> snap to evaluateSnapshot(snap) }
+                .filter { (_, cap) -> cap.supportsRawSensor && cap.largestRawSize != null }
 
-        val best =
-            rawCandidates.maxByOrNull { cap ->
-                cap.preCorrectionActiveArray?.area
-                    ?: cap.activeArray?.area
-                    ?: cap.largestRawSize?.let { (w, h) -> w.toLong() * h.toLong() }
-                    ?: 0L
-            }
-
-        if (best != null) {
-            return CameraProbeResult.Ready(best)
+        if (evaluatedPairs.isNotEmpty()) {
+            val distinctLenses = deduplicateLenses(evaluatedPairs)
+            val primary = selectPrimaryLens(distinctLenses)
+            return CameraProbeResult.Ready(capabilities = primary, availableLenses = distinctLenses)
         }
 
         val reason =
@@ -188,6 +227,48 @@ object CameraCapabilityProbe {
             diagnostics = listOf(CapabilityDiagnostic("RAW_UNSUPPORTED", reason, DiagnosticSeverity.ERROR)),
         )
     }
+
+    private fun deduplicateLenses(
+        evaluated: List<Pair<CharacteristicsSnapshot, CameraCapabilities>>,
+    ): List<CameraCapabilities> {
+        // Prefer standalone physical cameras over logical multi-camera wrappers, then larger sensor area.
+        val ranked =
+            evaluated.sortedWith(
+                compareBy<Pair<CharacteristicsSnapshot, CameraCapabilities>> { (snap, _) ->
+                    if (snap.capabilities.contains(CAPABILITY_LOGICAL_MULTI_CAMERA)) 1 else 0
+                }.thenByDescending { (_, cap) -> sensorArea(cap) },
+            )
+        val unique = mutableListOf<CameraCapabilities>()
+        for ((_, cap) in ranked) {
+            val eq = cap.equivalent35mmFocalLength
+            val duplicate =
+                unique.any { existing ->
+                    val otherEq = existing.equivalent35mmFocalLength
+                    eq != null && otherEq != null && abs(eq - otherEq) <= FOCAL_DEDUP_TOLERANCE_MM
+                }
+            if (!duplicate) {
+                unique.add(cap)
+            }
+        }
+        return unique.sortedBy { it.equivalent35mmFocalLength ?: Int.MAX_VALUE }
+    }
+
+    private fun selectPrimaryLens(lenses: List<CameraCapabilities>): CameraCapabilities {
+        val wideBand = lenses.filter { (it.equivalent35mmFocalLength ?: 0) in MAIN_LENS_MIN_MM..MAIN_LENS_MAX_MM }
+        if (wideBand.isNotEmpty()) {
+            return wideBand.maxWith(
+                compareBy<CameraCapabilities> { sensorArea(it) }
+                    .thenBy { -abs((it.equivalent35mmFocalLength ?: MAIN_LENS_TARGET_MM) - MAIN_LENS_TARGET_MM) },
+            )
+        }
+        return lenses.maxBy { sensorArea(it) }
+    }
+
+    private fun sensorArea(cap: CameraCapabilities): Long =
+        cap.preCorrectionActiveArray?.area
+            ?: cap.activeArray?.area
+            ?: cap.largestRawSize?.let { (w, h) -> w.toLong() * h.toLong() }
+            ?: 0L
 
     fun evaluateSnapshot(snapshot: CharacteristicsSnapshot): CameraCapabilities {
         val supportsRaw = snapshot.capabilities.contains(CAPABILITY_RAW)

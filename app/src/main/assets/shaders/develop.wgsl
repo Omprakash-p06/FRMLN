@@ -4,12 +4,12 @@
 @group(0) @binding(2) var<storage,read_write> pixels: array<u32>;
 
 fn gain(i:u32,j:u32,c:u32)->f32 {
- return p[32u+4u*(i+j*u32(p[12]))+c];
+ return p[40u+4u*(i+j*u32(p[12]))+c];
 }
 fn sensorAt(x0:i32,y:i32)->f32 {
  let w=i32(p[0]);
  let x=min(abs(x0),2*w-2-abs(x0));
- let row=y+i32(p[2])-2;
+ let row=y+i32(p[2])-10;
  let s=u32((x&1)+2*(row&1));
  let color=s^u32(p[3]);
  let c=select(color,1u+s/2u,color==1u||color==2u);
@@ -24,9 +24,9 @@ fn sensorAt(x0:i32,y:i32)->f32 {
            mix(gain(a.x,b.y,c),gain(b.x,b.y,c),f.x),f.y);
  return (v-p[4u+s])/(p[8]-p[4u+s])*g;
 }
-var<workgroup> tile: array<f32,144>;
+var<workgroup> tile: array<f32,1296>;
 
-fn sampleAt(x:i32,y:i32)->f32 {return tile[u32(y*12+x)];}
+fn sampleAt(x:i32,y:i32)->f32 {return tile[u32(y*36+x)];}
 
 fn develop(x:i32,y:i32,site:u32)->vec3f {
  let z=sampleAt(x,y);

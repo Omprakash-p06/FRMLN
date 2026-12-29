@@ -74,11 +74,12 @@ class CameraUiStateTest {
 
     @Test
     fun framelineRatioStepsAndWrapsInBothDirections() {
-        var state = CameraUiState(ratio = FramelineRatio.FOUR_THREE)
+        var state = CameraUiState(ratio = FramelineRatio.ONE_ONE)
         state = CameraUiReducer.stepRatio(state, -1)
-        assertEquals(FramelineRatio.TWO_ONE, state.ratio)
+        assertEquals(FramelineRatio.THREE_TWO, state.ratio)
         state = CameraUiReducer.stepRatio(state, 1)
-        assertEquals(FramelineRatio.FOUR_THREE, state.ratio)
+        assertEquals(FramelineRatio.ONE_ONE, state.ratio)
+        assertFalse(FramelineRatio.SIXTEEN_NINE in FramelineRatio.curtainOrder())
     }
 
     @Test
@@ -125,5 +126,11 @@ class CameraUiStateTest {
         assertTrue(manual.isIsoEditable)
         assertTrue(manual.isFocusEditable)
         assertFalse(manual.isEvEditable)
+    }
+
+    @Test
+    fun utilityRailSharesExactFourTrackDeckColumnWeights() {
+        assertEquals(listOf(1f, 2f, 1f, 1f), DECK_COLUMN_WEIGHTS)
+        assertEquals(5f, DECK_COLUMN_WEIGHTS.sum())
     }
 }

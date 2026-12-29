@@ -306,3 +306,12 @@ Never print, paste, or commit secret values or `gho_*` tokens. On Windows PowerS
 | **App Binary (Play Store)** | `frmln-release.aab` | Same keystore as **Upload Key** | Play App Signing manages distribution key | Play verifies upload key on every release |
 | **Photos (Tier 1 — Local)** | `.jpg` and `.dng` | On-device ES256 StrongBox / Keystore key + local self-signed cert (valid 365 days, renew `< 10 days`) | `AndroidKeyStore` + private `SharedPreferences("frmln_c2pa")` | Tamper-evident C2PA chain; labeled `StrongBox Local` / `KeyStore Local` |
 | **Photos (Tier 2 — Public CA)** | `.jpg` and `.dng` | StrongBox ES256 key + Key Attestation CSR -> C2PA Trust List CA | Short-lived leaf cert (≤ 90 days) from FRMLN attestation backend (20 s timeout, 90-day patch warning) | Publicly trusted green check (`C2PA Verified`) in external verifiers |
+
+---
+
+## Post-1.0 Future Scope
+
+- **Handheld Multi-Frame Burst / Super-Res Mode (WebGPU/WGSL):** Optional capture mode that captures `8–12` `RAW_SENSOR` frames, aligns sub-pixel hand tremor in WGSL compute shaders, and merges them for high-SNR low-light output or optional `2×` super-resolution alongside single-frame optical RAW.
+- **Native 50 MP Ultra-High-Resolution RAW Toggle:** Surface an optional maximum-resolution RAW toggle strictly on devices advertising `REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR` + `RAW_SENSOR` in `MAXIMUM_RESOLUTION_STREAM_CONFIGURATION_MAP`.
+- **Tier 2 Public C2PA Attestation Backend:** Provision short-lived leaf certificates chained to a C2PA Trust List root via Android Key Attestation CSRs.
+

@@ -96,4 +96,38 @@ class CameraCapabilityProbeTest {
         assertTrue(codes.contains("LEVEL_KEYS_INCOMPLETE"))
         assertTrue(codes.contains("FIXED_APERTURE"))
     }
+
+    @Test
+    fun discoversAllDistinctRearRawLensesAndDeduplicatesLogicalWrapper() {
+        val main =
+            baseSnapshot(id = "0").copy(
+                availableFocalLengthsMm = listOf(5.56f),
+                physicalWidthMm = 8.16f,
+                physicalHeightMm = 6.144f,
+            )
+        val ultrawide =
+            baseSnapshot(id = "2").copy(
+                availableFocalLengthsMm = listOf(1.64f),
+                physicalWidthMm = 3.6736f,
+                physicalHeightMm = 2.7597f,
+            )
+        val tele =
+            baseSnapshot(id = "3").copy(
+                availableFocalLengthsMm = listOf(7.10f),
+                physicalWidthMm = 5.2634f,
+                physicalHeightMm = 3.9526f,
+            )
+        val logicalDuplicate =
+            main.copy(
+                cameraId = "4",
+                capabilities = main.capabilities + CameraCapabilityProbe.CAPABILITY_LOGICAL_MULTI_CAMERA,
+            )
+
+        val result = CameraCapabilityProbe.probeSnapshots(listOf(logicalDuplicate, tele, ultrawide, main))
+        assertTrue(result is CameraProbeResult.Ready)
+        val ready = result as CameraProbeResult.Ready
+        assertEquals("0", ready.capabilities.cameraId)
+        assertEquals(listOf("2", "0", "3"), ready.availableLenses.map { it.cameraId })
+        assertEquals(listOf(15, 24, 47), ready.availableLenses.map { it.equivalent35mmFocalLength })
+    }
 }

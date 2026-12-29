@@ -1,0 +1,73 @@
+uniform shader feed;
+uniform shader cube;
+uniform float look;
+uniform float peak;
+uniform float zebra;
+uniform float strength;
+uniform float n;
+uniform float3 lo;
+uniform float3 hi;
+uniform shader directions;
+float3 builtNode(float i){
+ return directions.eval(float2(mod(i,512.0),floor(i/512.0))+0.5).rgb;
+}
+float3 direction(float3 c){
+ float n=33.;
+ float3 s=clamp(c,0.,1.)*32.;
+ float3 i=min(floor(s),float3(n-2.));
+ float3 f=s-i;
+ float a=i.x+n*(i.y+n*i.z);
+ float2 u=float2(f.x,1.),v=float2(f.y,n),w=float2(f.z,n*n);
+ if(u.x<v.x){float2 tmp=u;u=v;v=tmp;}
+ if(v.x<w.x){float2 tmp=v;v=w;w=tmp;}
+ if(u.x<v.x){float2 tmp=u;u=v;v=tmp;}
+ return builtNode(a)*(1.-u.x)+builtNode(a+u.y)*(u.x-v.x)+builtNode(a+u.y+v.y)*(v.x-w.x)
+  +builtNode(a+1.+n+n*n)*w.x;
+}
+float3 node(float i){
+ return cube.eval(float2(mod(i,512.0),floor(i/512.0))+0.5).rgb;
+}
+float3 table(float3 c){
+ if(strength==0.0)return c;
+ float3 s=clamp((c-lo)/(hi-lo),0.,1.)*(n-1.);
+ float3 i=min(floor(s),float3(n-2.));
+ float3 f=s-i;
+ float a=i.x+n*(i.y+n*i.z);
+ float2 u=float2(f.x,1.),v=float2(f.y,n),w=float2(f.z,n*n);
+ if(u.x<v.x){float2 tmp=u;u=v;v=tmp;}
+ if(v.x<w.x){float2 tmp=v;v=w;w=tmp;}
+ if(u.x<v.x){float2 tmp=u;u=v;v=tmp;}
+ return clamp(mix(c,node(a)*(1.-u.x)+node(a+u.y)*(u.x-v.x)+node(a+u.y+v.y)*(v.x-w.x)
+  +node(a+1.+n+n*n)*w.x,strength),0.,1.);
+}
+float linearize(float c){return c<=0.04045?c/12.92:pow((c+.055)/1.055,2.4);}
+float encode(float c){return c<=0.0031308?c*12.92:1.055*pow(c,1./2.4)-.055;}
+float3 grade(float2 pos){
+ float3 e=feed.eval(pos).rgb;
+ float3 rgb=float3(linearize(e.r),linearize(e.g),linearize(e.b));
+ float y=dot(rgb,float3(.2126729,.7151522,.0721749));
+ float2 curve=float2(1.24,.18);
+ if(look==2.){y=dot(rgb,float3(.34,.56,.10));curve=float2(1.43,.16);}
+ if(look==1.)curve=float2(1.13,.205);
+ if(y<=0.)return table(float3(0.));
+ float3 diff=rgb-y,m=abs(diff);
+ float3 d=diff/max(y,max(m.x,max(m.y,m.z)));
+ float t=1./(1.+(1.-curve.y)/curve.y*pow(.18/y,curve.x));
+ float3 c=float3(t)+t*(1.-t)*direction((1.+d)*.5);
+ c=clamp(c,0.,1.);
+ return table(float3(encode(c.x),encode(c.y),encode(c.z)));
+}
+float l(float2 p){return dot(grade(p),float3(.2126,.7152,.0722));}
+half4 main(float2 p){
+ float3 c=grade(p);
+ bool clip=max(c.r,max(c.g,c.b))>=.98;
+ if(peak>0.){
+ float a=l(p+float2(-1,-1)),b=l(p+float2(0,-1)),d=l(p+float2(1,-1));
+ float e=l(p+float2(-1,0)),f=l(p+float2(1,0));
+ float g=l(p+float2(-1,1)),h=l(p+float2(0,1)),i=l(p+float2(1,1));
+ float mag=length(float2(d+2.*f+i-a-2.*e-g,g+2.*h+i-a-2.*b-d))*.25;
+ c=mix(c,float3(255,90,31)/255.,.85*clamp((mag-.1)/.2,0.,1.));
+ }
+ if(zebra>0. && clip && mod(floor(p.x)+floor(p.y),8.)<3.)c=mix(c,float3(242,242,240)/255.,.85);
+ return half4(c,1.);
+}

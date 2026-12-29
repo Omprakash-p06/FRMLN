@@ -41,6 +41,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.frmln.camera.audio.HapticFeedbackController
@@ -50,8 +51,21 @@ import com.frmln.camera.ui.theme.FrmlnDimens
 import com.frmln.camera.ui.theme.FrmlnTextStyles
 import kotlinx.coroutines.delay
 
-private const val SHUTTER_COLUMN_WEIGHT = 2f
-private const val SIDE_COLUMN_WEIGHT = 1f
+internal const val DECK_COL_LEFT_WEIGHT = 1f
+internal const val DECK_COL_CENTER_WEIGHT = 2f
+internal const val DECK_COL_SPEED_WEIGHT = 1f
+internal const val DECK_COL_ISO_WEIGHT = 1f
+internal val DECK_COLUMN_WEIGHTS =
+    listOf(
+        DECK_COL_LEFT_WEIGHT,
+        DECK_COL_CENTER_WEIGHT,
+        DECK_COL_SPEED_WEIGHT,
+        DECK_COL_ISO_WEIGHT,
+    )
+internal const val DECK_TOTAL_UNITS = 5f
+internal const val DECK_TOTAL_ROWS = 4f
+internal const val UNIT_CELL_MIN_HEIGHT_RATIO = 0.78f
+internal const val UNIT_CELL_MAX_HEIGHT_RATIO = 1.05f
 private const val DIMMED_DECK_ALPHA = 0.28f
 private const val MODE_HINT_DURATION_MS = 480L
 
@@ -75,6 +89,7 @@ private data class GridCellSpec(
 internal fun ControlDeck(
     state: CameraUiState,
     actions: HudActions,
+    unitHeight: Dp = FrmlnDimens.DeckRowHeight,
     dimmed: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -85,21 +100,29 @@ internal fun ControlDeck(
             accent = Color(state.accentTheme.colorArgb),
             enabled = !dimmed,
         )
-    val totalHeight = FrmlnDimens.DeckRowHeight * 3
+    val matrixHeight = unitHeight * 3
 
     Column(
         modifier =
             modifier
                 .fillMaxWidth()
-                .height(totalHeight)
                 .background(FrmlnColors.DeepBlack)
                 .alpha(if (dimmed) DIMMED_DECK_ALPHA else 1f),
     ) {
         HorizontalHairline()
-        Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
-            LeftUtilityColumn(ctx, Modifier.weight(SIDE_COLUMN_WEIGHT).fillMaxHeight())
+        if (!dimmed) {
+            UtilityRail(
+                s = state,
+                vm = actions.vm,
+                enabled = true,
+                rowHeight = unitHeight,
+            )
+            HorizontalHairline()
+        }
+        Row(modifier = Modifier.fillMaxWidth().height(matrixHeight)) {
+            LeftUtilityColumn(ctx, Modifier.weight(DECK_COL_LEFT_WEIGHT).fillMaxHeight())
             VerticalHairline()
-            Column(modifier = Modifier.weight(SHUTTER_COLUMN_WEIGHT).fillMaxHeight()) {
+            Column(modifier = Modifier.weight(DECK_COL_CENTER_WEIGHT).fillMaxHeight()) {
                 EvCell(ctx, Modifier.weight(1f).fillMaxWidth())
                 HorizontalHairline()
                 FrmlnLogoShutter(
@@ -116,9 +139,9 @@ internal fun ControlDeck(
                 )
             }
             VerticalHairline()
-            SpeedDrumColumn(ctx, Modifier.weight(SIDE_COLUMN_WEIGHT).fillMaxHeight())
+            SpeedDrumColumn(ctx, Modifier.weight(DECK_COL_SPEED_WEIGHT).fillMaxHeight())
             VerticalHairline()
-            IsoDrumColumn(ctx, Modifier.weight(SIDE_COLUMN_WEIGHT).fillMaxHeight())
+            IsoDrumColumn(ctx, Modifier.weight(DECK_COL_ISO_WEIGHT).fillMaxHeight())
         }
     }
 }
@@ -146,15 +169,22 @@ private fun LensCell(
     val caps = ctx.state.capabilities
     val lensTitle =
         caps?.availableApertures?.takeIf { it.size > 1 }
-            ?.let { "AP f/${it[ctx.state.stop]}" } ?: "LENS"
+            ?.let {
+                "AP " + (if (ctx.state.autoStop && ctx.state.mode == CameraMode.S)"AUTO " else "") +
+                    ctx.actions.vm.stopLabel
+            } ?: "LENS"
     val focalRaw = caps?.focalLengthLabel ?: "24mm"
     val focalNumber = focalRaw.replace("mm", "", ignoreCase = true)
 
     val clickMod =
         if (ctx.enabled) {
             Modifier.clickable {
-                ctx.actions.vm.adjust("LENS", 1)
-                ctx.actions.vm.playCue(MechanicalCue.MODULE_CLICK)
+                if (ctx.state.lenses.size > 1) {
+                    ctx.actions.vm.cycleLens()
+                } else {
+                    ctx.actions.vm.panel("AP")
+                    ctx.actions.vm.playCue(MechanicalCue.MODULE_CLICK)
+                }
                 HapticFeedbackController.moduleClick(view)
             }
         } else {
@@ -162,7 +192,14 @@ private fun LensCell(
         }
 
     GridCellBox(
-        spec = GridCellSpec(lensTitle, FrmlnColors.TextPrimary, false, ctx.accent, "Lens $focalRaw"),
+        spec =
+            GridCellSpec(
+                label = lensTitle,
+                labelColor = FrmlnColors.TextPrimary,
+                showAccentDot = ctx.state.lenses.size > 1,
+                accent = ctx.accent,
+                description = "Lens $focalRaw",
+            ),
         modifier = modifier.then(clickMod),
     ) {
         Text(
