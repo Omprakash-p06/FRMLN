@@ -5,7 +5,6 @@ package com.frmln.camera.ui
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
-import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore.Images.Media
@@ -62,18 +61,17 @@ private fun Context.frames(): List<Frame> {
             "_display_name LIKE 'FRMLN%'"
         }
     val pairs = linkedMapOf<String, MutableMap<String, Uri>>()
-    contentResolver.query(base, arrayOf("_id", "_display_name"), where, null, "date_added DESC, _id DESC")?.use {
-            cursor ->
-        while (cursor.moveToNext()) {
-            val name = cursor.getString(1).orEmpty()
-            if (!name.startsWith("FRMLN_"))continue
-            val ext = name.substringAfterLast('.').uppercase()
-            if (ext in listOf("JPG", "DNG")) {
-                pairs.getOrPut(name.substringBeforeLast('.')) { sortedMapOf() }
-                    .putIfAbsent(ext, ContentUris.withAppendedId(base, cursor.getLong(0)))
-            }
+    var key: Pair<Long, Long>? = null
+    do {
+        val last = key
+        key = null
+        val page = if (last == null)where else "$where AND (date_added < ? OR (date_added = ? AND _id < ?))"
+        val args = last?.let { arrayOf(it.first.toString(), it.first.toString(), it.second.toString()) }
+        val cols = arrayOf("_id", "_display_name", "date_added")
+        contentResolver.query(base, cols, page, args, "date_added DESC, _id DESC")?.use { cursor ->
+            key = readPage(cursor, pairs)
         }
-    }
+    } while (key != null)
     return pairs.map { (stem, rows) -> Frame(stem, rows.values.reversed(), rows.keys.joinToString("+")) }
 }
 
@@ -188,10 +186,7 @@ private fun Photo(
         value =
             withContext(Dispatchers.IO) {
                 runCatching {
-                    val source = ImageDecoder.createSource(context.contentResolver, uri)
-                    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                        decoder.setTargetSampleSize((maxOf(info.size.width, info.size.height) / edge).coerceAtLeast(1))
-                    }.asImageBitmap()
+                    ThumbnailCache.read(context, uri, edge).asImageBitmap()
                 }.getOrNull()
             }
     }
@@ -220,4 +215,25 @@ private fun Photo(
         }
     image?.let { Image(it, "Capture", zoomable, contentScale = if (edge < 500)ContentScale.Crop else ContentScale.Fit) }
         ?: Text("RAW", modifier, color = Color.Gray)
+}
+
+private fun readPage(
+    cursor: android.database.Cursor,
+    pairs: MutableMap<String, MutableMap<String, Uri>>,
+): Pair<Long, Long>? {
+    val base = Media.EXTERNAL_CONTENT_URI
+    while (cursor.moveToNext()) {
+        if (cursor.position == 120) {
+            cursor.moveToPrevious()
+            return cursor.getLong(2) to cursor.getLong(0)
+        }
+        val name = cursor.getString(1).orEmpty()
+
+        val ext = name.substringAfterLast('.').uppercase()
+        if (name.startsWith("FRMLN_") && ext in listOf("JPG", "DNG")) {
+            pairs.getOrPut(name.substringBeforeLast('.')) { sortedMapOf() }
+                .putIfAbsent(ext, ContentUris.withAppendedId(base, cursor.getLong(0)))
+        }
+    }
+    return null
 }
