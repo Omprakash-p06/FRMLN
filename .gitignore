@@ -1,0 +1,42 @@
+# Gradle & build outputs
+.gradle/
+build/
+**/build/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+captures/
+.cxx/
+.externalNativeBuild/
+
+# Android Studio & JetBrains IDEs
+.idea/
+*.iml
+*.ipr
+*.iws
+local.properties
+.navigation/
+.kotlin/
+
+# Signing secrets & certificates (never commit)
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.crt
+*.csr
+_keys/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+.vscode/
