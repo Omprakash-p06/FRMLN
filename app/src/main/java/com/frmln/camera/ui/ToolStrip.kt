@@ -52,7 +52,9 @@ internal fun ToolStrip(
             Column(Modifier.background(FrmlnColors.DeepBlack).verticalScroll(rememberScrollState())) {
                 Text(s.panel, Modifier.padding(16.dp), color = accent)
                 when (s.panel) {
+                    "LUT" -> LutMenu(vm, s)
                     "TOOLS" -> {
+                        Choice("User LUT") { vm.panel("LUT") }
                         Tool.entries.forEach {
                                 tool ->
                             Choice(

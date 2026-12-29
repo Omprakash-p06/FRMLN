@@ -189,7 +189,7 @@ private fun BottomStatusChip(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Text(
-            text = "${state.look.label} · $formatTag",
+            text = "${state.look.label} · $formatTag${if (state.cube != null && state.mix > 0)" + LUT" else ""}",
             style =
                 FrmlnTextStyles.Telemetry.copy(
                     fontFamily = SansFamily,

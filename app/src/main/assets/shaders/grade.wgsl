@@ -1,3 +1,27 @@
+fn node(base:u32,i:u32)->vec3f{
+ let a=base+6u+3u*i;
+ return vec3f(p[a],p[a+1u],p[a+2u]);
+}
+fn userGrade(c:vec3f)->vec3f{
+ if(p[31]==0){return c;}
+ let base=u32(p[29]);
+ let n=u32(p[30]);
+ let lo=vec3f(p[base],p[base+1u],p[base+2u]);
+ let hi=vec3f(p[base+3u],p[base+4u],p[base+5u]);
+ let s=saturate((c-lo)/(hi-lo))*f32(n-1u);
+ let i=min(vec3u(s),vec3u(n-2u));
+ let f=s-vec3f(i);
+ let a=i.x+n*(i.y+n*i.z);
+ var u=vec2f(f.x,1);
+ var v=vec2f(f.y,f32(n));
+ var w=vec2f(f.z,f32(n*n));
+ if(u.x<v.x){let t=u;u=v;v=t;}
+ if(v.x<w.x){let t=v;v=w;w=t;}
+ if(u.x<v.x){let t=u;u=v;v=t;}
+ let result=node(base,a)*(1-u.x)+node(base,a+u32(u.y))*(u.x-v.x)
+  +node(base,a+u32(u.y+v.y))*(v.x-w.x)+node(base,a+1u+n+n*n)*w.x;
+ return saturate(mix(c,result,p[31]));
+}
 fn grade(working:vec3f)->vec3f {
  let rgb=vec3f(dot(working,vec3f(2.034075868,-0.727334153,-0.306741715)),
  dot(working,vec3f(-0.228813164,1.23173013,-0.002916965)),
@@ -45,5 +69,5 @@ fn main(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_id) lo
  if(id.x>=u32(p[0])||id.y>=u32(p[1])){return;}
  let site=((id.x&1u)+2u*((id.y+u32(p[2]))&1u))^u32(p[3]);
  let c=grade(spatial(develop(i32(local.x)+2,i32(local.y)+2,site)));
- pixels[id.y*u32(p[0])+id.x]=pack4x8unorm(vec4f(c.bgr,1));
+ pixels[id.y*u32(p[0])+id.x]=pack4x8unorm(vec4f(userGrade(c).bgr,1));
 }

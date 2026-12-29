@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Holds [CameraUiState] and owns the [WebGpuDispatcher] and [GpuSelfTest] gate.
@@ -207,7 +208,52 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
 
+    private val cubes = CubeStore(application.filesDir)
+    var lutTitles by mutableStateOf(emptyMap<String, String>())
+    var lutMessage by mutableStateOf("")
+    private var loading = false
+
+    fun changeCube(action: CubeStore.() -> String) {
+        if (loading)return
+        loading = true
+        viewModelScope.launch {
+            try {
+                val (id, cube) =
+                    withContext(Dispatchers.IO) {
+                        val id = cubes.action()
+                        id to if (id.isEmpty())null else cubes.read(id)
+                    }
+                prefs.edit { putString("cube", id) }
+                _uiState.update { it.copy(lutId = id, cube = cube) }
+                lutMessage = cube?.let { it.title + " / " + it.n }.orEmpty()
+            } catch (e: java.io.IOException) {
+                lutMessage = e.message ?: "File unavailable"
+            } catch (e: org.json.JSONException) {
+                lutMessage = "Invalid metadata: " + e.message
+            } catch (e: SecurityException) {
+                lutMessage = "Access denied: " + e.message
+            } catch (e: IllegalArgumentException) {
+                lutMessage = e.message ?: "Invalid table"
+            } catch (e: IllegalStateException) {
+                lutMessage = e.message ?: "Cannot read LUT"
+            } finally {
+                lutTitles =
+                    withContext(Dispatchers.IO) {
+                        cubes.ids().associateWith { runCatching { cubes.title(it) }.getOrDefault("Invalid LUT") }
+                    }
+                loading = false
+            }
+        }
+    }
+
+    fun mix(value: Int) {
+        prefs.edit { putInt("mix", value) }
+        _uiState.update { it.copy(mix = value) }
+    }
+
     init {
+        _uiState.update { it.copy(mix = prefs.getInt("mix", it.mix)) }
+        changeCube { prefs.getString("cube", "").orEmpty() }
         runGpuSelfTest()
     }
 

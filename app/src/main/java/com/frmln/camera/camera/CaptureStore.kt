@@ -152,7 +152,8 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
                 val active = region.copy(x = region.x + params[14].toInt(), y = region.y + params[15].toInt())
                 require(active.x + active.width <= width && active.y + active.height <= height)
                 withContext(gpu) {
-                    engine.render(raw, dimensions, active, params, jpg) { bandFraction ->
+                    val packed = state.cube?.pack(params, state.mix) ?: params
+                    engine.render(raw, dimensions, active, packed, jpg) { bandFraction ->
                         onProgress(0.28f + bandFraction * 0.56f)
                     }
                 }
