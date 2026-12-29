@@ -8,6 +8,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore.Images.Media
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,8 +23,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,6 +36,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,11 +54,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,14 +86,30 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
-private const val GRID_THUMB_EDGE = 360
-private const val DETAIL_PREVIEW_EDGE = 1600
+private const val GRID_THUMB_EDGE = 540
+private const val DETAIL_PREVIEW_EDGE = 2560
+private const val FULL_RES_EDGE = 0
 
 private val LOOK_NAMES = LookId.entries.map { it.name }.toSet()
 private val signatureCache = ConcurrentHashMap<String, String>()
 private val exifCache = ConcurrentHashMap<String, String>()
 
-private data class Frame(val stem: String, val files: List<Uri>, val format: String)
+private data class Frame(
+    val stem: String,
+    val jpg: Uri?,
+    val dng: Uri?,
+) {
+    val files: List<Uri> get() = listOfNotNull(jpg, dng)
+    val primaryUri: Uri get() = jpg ?: checkNotNull(dng)
+    val hasBoth: Boolean get() = jpg != null && dng != null
+    val format: String
+        get() =
+            when {
+                hasBoth -> "RAW+JPG"
+                dng != null -> "RAW"
+                else -> "JPG"
+            }
+}
 
 private fun Context.frames(): List<Frame> {
     val base = Media.EXTERNAL_CONTENT_URI
@@ -104,7 +131,11 @@ private fun Context.frames(): List<Frame> {
             key = readPage(cursor, pairs)
         }
     } while (key != null)
-    return pairs.map { (stem, rows) -> Frame(stem, rows.values.reversed(), rows.keys.joinToString("+")) }
+    return pairs.mapNotNull { (stem, rows) ->
+        val jpg = rows["JPG"]
+        val dng = rows["DNG"]
+        if (jpg == null && dng == null) null else Frame(stem = stem, jpg = jpg, dng = dng)
+    }
 }
 
 @Composable
@@ -112,6 +143,7 @@ internal fun FilmRoll(
     vm: CameraViewModel,
     count: Int,
     accent: Color = FrmlnColors.AccentOrange,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     var revision by remember { mutableIntStateOf(0) }
@@ -127,58 +159,59 @@ internal fun FilmRoll(
     var selected by remember { mutableStateOf<Frame?>(null) }
     val close = { if (selected != null) selected = null else vm.panel() }
 
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .background(FrmlnColors.DeepBlack)
-                    .statusBarsPadding()
-                    .navigationBarsPadding(),
-        ) {
-            if (selected == null) {
-                RollGridHeader(count = photos.size, accent = accent, onClose = close)
-                HorizontalHairline()
-                if (error.isNotBlank()) {
-                    Text(
-                        text = error,
-                        style = FrmlnTextStyles.Telemetry.copy(color = FrmlnColors.ErrorRed),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    )
-                }
-                if (photos.isEmpty()) {
-                    RollEmptyState(modifier = Modifier.weight(1f).fillMaxWidth())
-                } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(3.dp),
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                    ) {
-                        items(photos, key = { it.stem }, contentType = { "roll_tile" }) { frame ->
-                            RollTile(frame = frame, accent = accent) { selected = frame }
-                        }
-                    }
-                }
-            } else if (photos.isNotEmpty()) {
-                RollDetailView(
-                    photos = photos,
-                    initialFrame = selected ?: photos.first(),
-                    accent = accent,
-                    onBack = { selected = null },
-                    onDelete = { target ->
-                        error =
-                            runCatching {
-                                withContext(Dispatchers.IO) {
-                                    check(target in context.frames())
-                                    target.files.forEach { check(context.contentResolver.delete(it, null, null) == 1) }
-                                }
-                                vm.playCue(MechanicalCue.DISCARD)
-                            }.exceptionOrNull()?.let { "Could not delete all files" }.orEmpty()
-                        selected = null
-                        revision++
-                    },
+    BackHandler(onBack = close)
+
+    Column(
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(FrmlnColors.DeepBlack)
+                .statusBarsPadding()
+                .displayCutoutPadding()
+                .navigationBarsPadding(),
+    ) {
+        if (selected == null) {
+            RollGridHeader(count = photos.size, accent = accent, onClose = close)
+            HorizontalHairline()
+            if (error.isNotBlank()) {
+                Text(
+                    text = error,
+                    style = FrmlnTextStyles.Telemetry.copy(color = FrmlnColors.ErrorRed),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
+            if (photos.isEmpty()) {
+                RollEmptyState(modifier = Modifier.weight(1f).fillMaxWidth())
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    contentPadding = PaddingValues(2.dp),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                ) {
+                    items(photos, key = { it.stem }, contentType = { "roll_tile" }) { frame ->
+                        RollTile(frame = frame, accent = accent) { selected = frame }
+                    }
+                }
+            }
+        } else if (photos.isNotEmpty()) {
+            RollDetailView(
+                photos = photos,
+                initialFrame = selected ?: photos.first(),
+                accent = accent,
+                onBack = { selected = null },
+                onDelete = { target ->
+                    error =
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                check(target in context.frames())
+                                target.files.forEach { check(context.contentResolver.delete(it, null, null) == 1) }
+                            }
+                            vm.playCue(MechanicalCue.DISCARD)
+                        }.exceptionOrNull()?.let { "Could not delete all files" }.orEmpty()
+                    selected = null
+                    revision++
+                },
+            )
         }
     }
 }
@@ -191,9 +224,10 @@ private fun RollGridHeader(
 ) {
     Row(
         modifier =
-            Modifier.fillMaxWidth().background(
-                FrmlnColors.Chassis,
-            ).padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier
+                .fillMaxWidth()
+                .background(FrmlnColors.DeepBlack)
+                .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -207,7 +241,8 @@ private fun RollGridHeader(
                 text = "ROLL",
                 fontFamily = SansFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp,
+                fontSize = 14.sp,
+                letterSpacing = 1.2.sp,
                 color = FrmlnColors.TextPrimary,
             )
             Text(
@@ -217,24 +252,43 @@ private fun RollGridHeader(
                         fontFeatureSettings = TABULAR_NUMERALS,
                         color = FrmlnColors.TextSecondary,
                     ),
-                modifier =
-                    Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(FrmlnColors.ModuleSurface)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
-        Text(
-            text = "CAMERA",
-            style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextPrimary),
+        // Minimal professional rangefinder `>` chevron to return straight to live viewfinder
+        Box(
             modifier =
                 Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(FrmlnColors.ModuleSurface)
-                    .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, RoundedCornerShape(4.dp))
+                    .size(44.dp)
                     .clickable(onClick = onClose)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-        )
+                    .semantics { contentDescription = "Return to camera" },
+            contentAlignment = Alignment.Center,
+        ) {
+            ChevronIcon(pointingRight = true, color = FrmlnColors.TextPrimary, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun ChevronIcon(
+    pointingRight: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Square, join = StrokeJoin.Miter)
+        val path = Path()
+        if (pointingRight) {
+            path.moveTo(size.width * 0.34f, size.height * 0.22f)
+            path.lineTo(size.width * 0.66f, size.height * 0.50f)
+            path.lineTo(size.width * 0.34f, size.height * 0.78f)
+        } else {
+            path.moveTo(size.width * 0.54f, size.height * 0.22f)
+            path.lineTo(size.width * 0.24f, size.height * 0.50f)
+            path.lineTo(size.width * 0.54f, size.height * 0.78f)
+            path.moveTo(size.width * 0.26f, size.height * 0.50f)
+            path.lineTo(size.width * 0.80f, size.height * 0.50f)
+        }
+        drawPath(path, color = color, style = stroke)
     }
 }
 
@@ -268,6 +322,7 @@ private fun RollDetailView(
     val startIndex = remember(initialFrame.stem, photos.size) { photos.indexOf(initialFrame).coerceAtLeast(0) }
     val pager = rememberPagerState(initialPage = startIndex) { photos.size }
     val frame = photos[pager.currentPage.coerceAtMost(photos.lastIndex)]
+    var inspectRaw by remember(frame.stem) { mutableStateOf(frame.jpg == null) }
     var showShare by remember(frame.stem) { mutableStateOf(false) }
     var showDelete by remember(frame.stem) { mutableStateOf(false) }
 
@@ -289,8 +344,11 @@ private fun RollDetailView(
         DetailTopBar(
             index = pager.currentPage + 1,
             total = photos.size,
+            hasBoth = frame.hasBoth,
+            inspectRaw = inspectRaw,
             sigStatus = sigStatus,
             accent = accent,
+            onToggleSource = { if (frame.hasBoth) inspectRaw = !inspectRaw },
             onBack = onBack,
         )
         HorizontalHairline()
@@ -299,15 +357,20 @@ private fun RollDetailView(
             beyondViewportPageCount = 1,
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) { index ->
+            val pageFrame = photos[index]
+            val useRaw = if (index == pager.currentPage) inspectRaw else (pageFrame.jpg == null)
+            val uri = if (useRaw) pageFrame.dng ?: pageFrame.primaryUri else pageFrame.primaryUri
             Photo(
-                uri = photos[index].files.first(),
+                uri = uri,
                 edge = DETAIL_PREVIEW_EDGE,
+                allowFullResZoom = true,
                 modifier = Modifier.fillMaxSize(),
             )
         }
         HorizontalHairline()
         DetailBottomBar(
             exifLine = exifLine.ifEmpty { frame.format },
+            sourceTag = if (inspectRaw) "16-BIT DNG" else "GRADED JPG",
             accent = accent,
             onShare = { showShare = true },
             onDelete = { showDelete = true },
@@ -330,11 +393,15 @@ private fun RollDetailView(
 }
 
 @Composable
+@Suppress("LongParameterList")
 private fun DetailTopBar(
     index: Int,
     total: Int,
+    hasBoth: Boolean,
+    inspectRaw: Boolean,
     sigStatus: String,
     accent: Color,
+    onToggleSource: () -> Unit,
     onBack: () -> Unit,
 ) {
     val sigColor =
@@ -345,97 +412,137 @@ private fun DetailTopBar(
         }
     Row(
         modifier =
-            Modifier.fillMaxWidth().background(
-                FrmlnColors.Chassis,
-            ).padding(horizontal = 14.dp, vertical = 10.dp),
+            Modifier
+                .fillMaxWidth()
+                .background(FrmlnColors.DeepBlack)
+                .padding(start = 6.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(
-            text = "← ROLL",
-            style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextPrimary),
-            modifier =
-                Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(FrmlnColors.ModuleSurface)
-                    .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, RoundedCornerShape(4.dp))
-                    .clickable(onClick = onBack)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-        )
-        Text(
-            text = "$index / $total",
-            style =
-                FrmlnTextStyles.Telemetry.copy(
-                    fontFeatureSettings = TABULAR_NUMERALS,
-                    color = FrmlnColors.TextSecondary,
-                ),
-        )
-        Text(
-            text = sigStatus,
-            style = FrmlnTextStyles.MicroLabel.copy(fontSize = 9.sp, color = sigColor),
-            modifier =
-                Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(sigColor.copy(alpha = 0.12f))
-                    .border(FrmlnDimens.HairlineStroke, accent.copy(alpha = 0.25f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(
+                modifier =
+                    Modifier
+                        .size(44.dp)
+                        .clickable(onClick = onBack)
+                        .semantics { contentDescription = "Back to roll" },
+                contentAlignment = Alignment.Center,
+            ) {
+                ChevronIcon(pointingRight = false, color = FrmlnColors.TextPrimary, modifier = Modifier.size(20.dp))
+            }
+            Text(
+                text = "$index / $total",
+                style =
+                    FrmlnTextStyles.Telemetry.copy(
+                        fontFeatureSettings = TABULAR_NUMERALS,
+                        color = FrmlnColors.TextSecondary,
+                    ),
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (hasBoth) {
+                Row(
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, RoundedCornerShape(4.dp))
+                            .clickable(onClick = onToggleSource),
+                ) {
+                    SourcePillSegment(label = "JPG", selected = !inspectRaw, accent = accent)
+                    SourcePillSegment(label = "RAW", selected = inspectRaw, accent = accent)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(sigColor))
+                Text(
+                    text = sigStatus,
+                    style = FrmlnTextStyles.MicroLabel.copy(fontSize = 9.sp, color = sigColor),
+                )
+            }
+        }
     }
+}
+
+@Composable
+private fun SourcePillSegment(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+) {
+    Text(
+        text = label,
+        style =
+            FrmlnTextStyles.MicroLabel.copy(
+                fontSize = 9.sp,
+                color = if (selected) FrmlnColors.DeepBlack else FrmlnColors.TextSecondary,
+            ),
+        modifier =
+            Modifier
+                .background(if (selected) accent else FrmlnColors.DeepBlack)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+    )
 }
 
 @Composable
 private fun DetailBottomBar(
     exifLine: String,
+    sourceTag: String,
     accent: Color,
     onShare: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Column(
-        modifier =
-            Modifier.fillMaxWidth().background(
-                FrmlnColors.Chassis,
-            ).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth().background(FrmlnColors.DeepBlack),
     ) {
-        Text(
-            text = exifLine,
-            style =
-                FrmlnTextStyles.Telemetry.copy(
-                    fontFeatureSettings = TABULAR_NUMERALS,
-                    color = FrmlnColors.TextSecondary,
-                ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = exifLine,
+                style =
+                    FrmlnTextStyles.Telemetry.copy(
+                        fontFeatureSettings = TABULAR_NUMERALS,
+                        color = FrmlnColors.TextSecondary,
+                    ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = sourceTag,
+                style = FrmlnTextStyles.MicroLabel.copy(fontSize = 9.sp, color = accent),
+                modifier = Modifier.padding(start = 10.dp),
+            )
+        }
+        HorizontalHairline()
+        Row(modifier = Modifier.fillMaxWidth().height(50.dp)) {
             Box(
                 modifier =
                     Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(accent)
-                        .clickable(onClick = onShare)
-                        .padding(vertical = 12.dp),
+                        .fillMaxSize()
+                        .clickable(onClick = onShare),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "SHARE ORIGINALS",
-                    style = FrmlnTextStyles.PillLabel.copy(color = FrmlnColors.DeepBlack),
+                    text = "SHARE",
+                    style = FrmlnTextStyles.PillLabel.copy(color = accent, letterSpacing = 1.4.sp),
                 )
             }
+            VerticalHairline()
             Box(
                 modifier =
                     Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(FrmlnColors.ModuleSurface)
-                        .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, RoundedCornerShape(6.dp))
-                        .clickable(onClick = onDelete)
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                        .weight(1f)
+                        .fillMaxSize()
+                        .clickable(onClick = onDelete),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "DELETE",
-                    style = FrmlnTextStyles.PillLabel.copy(color = FrmlnColors.TextSecondary),
+                    style = FrmlnTextStyles.PillLabel.copy(color = FrmlnColors.TextSecondary, letterSpacing = 1.4.sp),
                 )
             }
         }
@@ -483,15 +590,13 @@ private fun ShareSheetDialog(
                     modifier = Modifier.clickable(onClick = onDismiss).padding(4.dp),
                 )
             }
-            frame.files.forEachIndexed { i, uri ->
-                val isJpg = frame.format.split("+").reversed().getOrNull(i) == "JPG"
-                Choice(
-                    label = if (isJpg) "Full-resolution JPEG" else "Original 16-bit RAW (DNG)",
-                    trailing = if (isJpg) "JPG" else "DNG",
-                    accent = accent,
-                ) { send(listOf(uri)) }
+            frame.jpg?.let { uri ->
+                Choice(label = "Full-resolution JPEG", trailing = "JPG", accent = accent) { send(listOf(uri)) }
             }
-            if (frame.files.size == 2) {
+            frame.dng?.let { uri ->
+                Choice(label = "Original 16-bit RAW (DNG)", trailing = "DNG", accent = accent) { send(listOf(uri)) }
+            }
+            if (frame.hasBoth) {
                 Choice(label = "JPEG + RAW pair", trailing = "2 FILES", accent = accent) { send(frame.files) }
                 Choice(
                     label = if (preparing) "Packing uncompressed ZIP..." else "Uncompressed ZIP archive",
@@ -554,33 +659,34 @@ private fun DeleteConfirmDialog(
 private fun Photo(
     uri: Uri,
     edge: Int,
+    allowFullResZoom: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val cached = remember(uri, edge) { ThumbnailCache.peek(uri, edge)?.asImageBitmap() }
-    val image by produceState<ImageBitmap?>(cached, uri, edge) {
-        if (value == null) {
-            value =
-                withContext(Dispatchers.IO) {
-                    runCatching { ThumbnailCache.read(context, uri, edge).asImageBitmap() }.getOrNull()
-                }
-        }
-    }
     var scale by remember(uri) { mutableStateOf(1f) }
     var pan by remember(uri) { mutableStateOf(Offset.Zero) }
+    val requestedEdge = if (allowFullResZoom && scale > 1.45f) FULL_RES_EDGE else edge
+    val cached = remember(uri, requestedEdge) { ThumbnailCache.peek(uri, requestedEdge)?.asImageBitmap() }
+    val image by produceState<ImageBitmap?>(cached, uri, requestedEdge) {
+        if (value == null || (allowFullResZoom && requestedEdge == FULL_RES_EDGE)) {
+            withContext(Dispatchers.IO) {
+                runCatching { ThumbnailCache.read(context, uri, requestedEdge).asImageBitmap() }.getOrNull()
+            }?.let { value = it }
+        }
+    }
     val transform =
         rememberTransformableState { zoom, delta, _ ->
             scale = (scale * zoom).coerceIn(1f, 6f)
             pan = if (scale == 1f) Offset.Zero else pan + delta
         }
     val zoomable =
-        if (edge <= 512) {
+        if (!allowFullResZoom) {
             modifier
         } else {
             modifier
                 .pointerInput(uri) {
                     detectTapGestures(onDoubleTap = {
-                        scale = if (scale == 1f) 2.2f else 1f
+                        scale = if (scale == 1f) 2.5f else 1f
                         pan = Offset.Zero
                     })
                 }
@@ -597,7 +703,7 @@ private fun Photo(
             bitmap = it,
             contentDescription = "Capture",
             modifier = zoomable,
-            contentScale = if (edge <= 512) ContentScale.Crop else ContentScale.Fit,
+            contentScale = if (!allowFullResZoom) ContentScale.Crop else ContentScale.Fit,
         )
     } ?: Box(modifier.background(FrmlnColors.ModuleSurface))
 }
@@ -627,7 +733,7 @@ private fun readExifSummary(
     frame: Frame,
 ): String =
     runCatching {
-        context.contentResolver.openInputStream(frame.files.first())?.use { stream ->
+        context.contentResolver.openInputStream(frame.primaryUri)?.use { stream ->
             val tags = ExifInterface(stream)
             val desc = tags.getAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION)?.takeIf { it.isNotBlank() }
             val fNum = tags.getAttribute(ExifInterface.TAG_F_NUMBER)?.let { "f/$it" }
@@ -644,14 +750,13 @@ private fun verifySignatures(
     context: Context,
     frame: Frame,
 ): String {
-    val exts = frame.format.split("+").reversed()
+    val entries = listOfNotNull(frame.jpg?.let { "jpg" to it }, frame.dng?.let { "dng" to it })
     val validCount =
-        frame.files.indices.count { i ->
-            val ext = exts.getOrElse(i) { "jpg" }.lowercase()
+        entries.count { (ext, uri) ->
             runCatching {
                 val file = File.createTempFile("c2pa_chk", ".$ext", context.cacheDir)
                 try {
-                    checkNotNull(context.contentResolver.openInputStream(frame.files[i])).use { src ->
+                    checkNotNull(context.contentResolver.openInputStream(uri)).use { src ->
                         file.outputStream().use { src.copyTo(it) }
                     }
                     PhotoCredentials.valid(file)
@@ -661,7 +766,7 @@ private fun verifySignatures(
             }.getOrDefault(false)
         }
     return when {
-        validCount == frame.files.size -> "C2PA SIGNED"
+        validCount == entries.size && entries.isNotEmpty() -> "C2PA SIGNED"
         validCount > 0 -> "PARTIAL C2PA"
         else -> "UNVERIFIED"
     }
@@ -673,18 +778,18 @@ private fun RollTile(
     accent: Color,
     open: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(4.dp)
+    val shape = RoundedCornerShape(2.dp)
     val look = frame.stem.substringAfterLast('_').takeIf { it in LOOK_NAMES }.orEmpty()
     Box(
         modifier =
             Modifier
-                .padding(2.dp)
+                .padding(1.5.dp)
                 .aspectRatio(0.82f)
                 .clip(shape)
                 .background(FrmlnColors.ModuleSurface)
                 .clickable(onClick = open),
     ) {
-        Photo(uri = frame.files.first(), edge = GRID_THUMB_EDGE, modifier = Modifier.fillMaxSize())
+        Photo(uri = frame.primaryUri, edge = GRID_THUMB_EDGE, modifier = Modifier.fillMaxSize())
         Row(
             modifier =
                 Modifier
@@ -692,7 +797,7 @@ private fun RollTile(
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, FrmlnColors.DeepBlack.copy(alpha = 0.85f)),
+                            colors = listOf(Color.Transparent, FrmlnColors.DeepBlack.copy(alpha = 0.82f)),
                         ),
                     )
                     .padding(horizontal = 6.dp, vertical = 5.dp),
@@ -704,7 +809,7 @@ private fun RollTile(
                 style = FrmlnTextStyles.MicroLabel.copy(fontSize = 9.sp, color = FrmlnColors.TextPrimary),
             )
             Text(
-                text = if (frame.files.size == 2) "RAW+" else frame.format,
+                text = if (frame.hasBoth) "RAW+" else frame.format,
                 style = FrmlnTextStyles.MicroLabel.copy(fontSize = 9.sp, color = accent),
             )
         }

@@ -75,55 +75,56 @@ fun PlaceholderHudScreen(
     actions: HudActions,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .background(FrmlnColors.DeepBlack)
-                .navigationBarsPadding(),
-    ) {
-        BoxWithConstraints(
+    Box(modifier = modifier.fillMaxSize().background(FrmlnColors.DeepBlack)) {
+        Column(
             modifier =
                 Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .background(FrmlnColors.DeepBlack),
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
         ) {
-            val bounds =
-                CurtainBounds(
-                    widthPx = constraints.maxWidth.toFloat(),
-                    maxHeightPx = constraints.maxHeight.toFloat(),
+            BoxWithConstraints(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .background(FrmlnColors.DeepBlack),
+            ) {
+                val bounds =
+                    CurtainBounds(
+                        widthPx = constraints.maxWidth.toFloat(),
+                        maxHeightPx = constraints.maxHeight.toFloat(),
+                    )
+                ViewfinderStage(
+                    state = state,
+                    actions = actions,
+                    bounds = bounds,
                 )
-            ViewfinderStage(
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = state.settingsOpen,
+                    enter =
+                        fadeIn(tween(160, easing = LinearOutSlowInEasing)) +
+                            slideInVertically(tween(160, easing = LinearOutSlowInEasing)) { -it / 4 },
+                    exit =
+                        fadeOut(tween(130, easing = FastOutLinearInEasing)) +
+                            slideOutVertically(tween(130, easing = FastOutLinearInEasing)) { -it / 4 },
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    SettingsCurtainSheet(
+                        state = state,
+                        vm = actions.vm,
+                        onDismiss = { actions.vm.setSettingsOpen(false) },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+
+            ControlDeck(
                 state = state,
                 actions = actions,
-                bounds = bounds,
+                dimmed = state.settingsOpen,
             )
-
-            androidx.compose.animation.AnimatedVisibility(
-                visible = state.settingsOpen,
-                enter =
-                    fadeIn(tween(160, easing = LinearOutSlowInEasing)) +
-                        slideInVertically(tween(160, easing = LinearOutSlowInEasing)) { -it / 4 },
-                exit =
-                    fadeOut(tween(130, easing = FastOutLinearInEasing)) +
-                        slideOutVertically(tween(130, easing = FastOutLinearInEasing)) { -it / 4 },
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                SettingsCurtainSheet(
-                    state = state,
-                    vm = actions.vm,
-                    onDismiss = { actions.vm.setSettingsOpen(false) },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
         }
-
-        ControlDeck(
-            state = state,
-            actions = actions,
-            dimmed = state.settingsOpen,
-        )
         InstrumentOverlays(state = state, vm = actions.vm)
     }
 }
