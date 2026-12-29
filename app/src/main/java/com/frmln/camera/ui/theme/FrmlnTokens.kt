@@ -8,12 +8,15 @@ import androidx.compose.ui.unit.dp
  */
 object FrmlnColors {
     val Chassis = Color(0xFF0D0E11)
-    val ModuleSurface = Color(0xFF181A1F)
-    val ModuleSurfaceActive = Color(0xFF22252C)
+    val DeepBlack = Color(0xFF07080A)
+    val ModuleSurface = Color(0xFF14161B)
+    val ModuleSurfaceActive = Color(0xFF1E2129)
     val ModuleBevel = Color(0xFF262930)
+    val GridLine = Color(0xFF2A2E37)
     val TextPrimary = Color(0xFFF2F2F0)
     val TextSecondary = Color(0xFF8E95A2)
-    val TextMuted = Color(0xFF4E5460)
+    val TextMuted = Color(0xFF4A505C)
+    val TextGhost = Color(0xFF2D313A)
     val AccentOrange = Color(0xFFFF5A1F)
     val AccentAmber = Color(0xFFFF9500)
     val AccentSignal = Color(0xFF34C759)
@@ -30,11 +33,12 @@ object FrmlnDimens {
     val ModuleCornerRadius = 8.dp
     val Gutter = 5.dp
     val BevelStroke = 1.dp
+    val HairlineStroke = 1.dp
     val MinTouchTarget = 48.dp
     val TelemetryBarHeight = 36.dp
     val SeamPillStripHeight = 36.dp
-    val DeckRowHeight = 68.dp
-    val DeckActionRowHeight = 78.dp
+    val DeckRowHeight = 82.dp
+    val DeckActionRowHeight = 82.dp
     val StatusDotSize = 7.dp
     val ActiveDotSize = 5.dp
     val ShutterOuterSize = 62.dp
