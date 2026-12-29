@@ -38,6 +38,18 @@ val hasReleaseSigning =
         releaseKeyAlias != null &&
         releaseKeyPassword != null
 
+fun escapedBuildConfig(
+    propKey: String,
+    envKey: String,
+): String =
+    signingProp(propKey, envKey)
+        .orEmpty()
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+
+val c2paTsaUrl = escapedBuildConfig("c2paTsaUrl", "FRMLN_C2PA_TSA_URL")
+val attestationBaseUrl = escapedBuildConfig("attestationBaseUrl", "FRMLN_ATTESTATION_BASE_URL")
+
 android {
     namespace = "com.frmln.camera"
     compileSdk = 36 // Required by c2pa-android:0.1.2 (and androidx.core 1.17.0); targetSdk stays 35
@@ -52,8 +64,8 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
-        buildConfigField("String", "FRMLN_C2PA_TSA_URL", "\"\"")
-        buildConfigField("String", "FRMLN_ATTESTATION_BASE_URL", "\"\"")
+        buildConfigField("String", "FRMLN_C2PA_TSA_URL", "\"$c2paTsaUrl\"")
+        buildConfigField("String", "FRMLN_ATTESTATION_BASE_URL", "\"$attestationBaseUrl\"")
     }
 
     signingConfigs {

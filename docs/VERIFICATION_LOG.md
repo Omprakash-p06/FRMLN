@@ -13,8 +13,8 @@ Living record of every automated simulation, real-DNG lab validation, static ana
 | **Milestone 0 — Bootable Shell** | Compose HUD, theme tokens, `IBM Plex Mono`/`Inter`, adaptive icon, `CameraCapabilityProbe`, `WebGpuDispatcher`, `GpuSelfTest`, `CaptureFormat` RAW-Only state | `./gradlew ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug` | **PASS (9/9 tests, 0 lint/detekt/ktlint issues)** | `f39e535` |
 | **Milestone 0 — Governance & Static Analysis** | PR template, CODEOWNERS, CI PR-governance gates, Git hooks, expanded Detekt concurrency/nullability rules | `./gradlew ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug` + hook & CI checks | **PASS (0 issues, 9/9 tests, hooks active)** | `docs/testing-and-pr-governance` |
 | **Phase 1 — Camera2 RAW + WebGPU MVP & Modular HUD** | `CameraSessionController`, `CaptureStore`, `BandedDevelopEngine`, `ColorMatrixSolver`, `ExifApp1Guard`, `MechanicalAudioEngine`, `ExposureLadders`, `CurtainLayoutMath`, `FrmlnLogoShutter`, `HudDeckComponents`, `SettingsCurtainSheet`, `LiveFinder` | `./gradlew ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug` + `Nothing A059` live hardware & UI verification | **PASS (all unit tests pass, 0 lint/detekt/ktlint issues, on-device DNG+JPG & UI verified)** | `88e6250` |
-| **Phase 2 — Spatial, Looks, Audio, Gallery** | `spatial.wgsl`, 33³ built-in + user `.cube` LUTs, `PreviewLookRenderer`, `PreviewOverlayPass`, `ApertureAdvisor`, `DeckLayoutStore`, `PresetStore`, `SoundPool`, Film Roll | Kotest, Turbine, headless WGSL, Paparazzi/Roborazzi, on-device latency & memory profiling | **PENDING** | — |
-| **Phase 3 — C2PA, AEB, Intervalometer, Release** | `c2pa-android` StrongBox/KeyStore signing, CSR attestation, AEB/Intervalometer, release APK/AAB signing | Instrumented `DngCreator` + `c2pa-rs` round-trips, release signing verification | **PENDING** | — |
+| **Phase 2 — Spatial, Looks, Audio, Gallery** | `spatial.wgsl`, 33³ built-in + user `.cube` LUTs, `PreviewLookRenderer`, `PreviewOverlayPass`, `ApertureAdvisor`, `DeckLayoutStore`, `PresetStore`, `SoundPool`, Film Roll, multi-lens RAW + OIS, flush `5×4` HUD | `./gradlew ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug` + `Nothing A059` live multi-lens, OIS, & gallery verification | **PASS (all gates green, 3 rear RAW+OIS lenses & `2048×1536` preview verified)** | `e59c0ab` |
+| **Phase 3 — C2PA, AEB, Intervalometer, JPG+RAW Merge & Release** | `C2paManifestBuilder`, `MultiFrameController`, `IntervalometerController`, `MultiFrameOrchestrator`, `RawJpgCombiner` (banded `<4 MB` heap), `release.yml`, `DEVICE_MATRIX.md`, perfected `UI_UX_STANDARDS.md` | `./gradlew ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug assembleRelease` + `apksigner` + `Nothing A059` live 12 MP JPG+RAW merge & C2PA verification | **PASS (47/47 JVM tests, 0 lint/detekt/ktlint issues, signed release APK verified, live `+55.6%` merge acutance)** | Phase 3 (`feat/phase-two`) |
 
 ---
 
@@ -96,7 +96,7 @@ Living record of every automated simulation, real-DNG lab validation, static ana
 Countermeasures for all six platform edge cases below are now specified in `docs/SRS.md` (§4.3, §7, §9.4, §9.7) and wired into `docs/IMPLEMENTATION_PLAN.md` (Phase 1A/1B/1C/3B); verify each on physical hardware as its phase lands:
 
 - [x] **Android hardware orientation (`OrientationEventListener` hysteresis in `CameraSessionController`):** Verified `Orientation = 6` parity across `.dng` and `.jpg` captures on `Nothing A059`.
-- [ ] **Multi-lens & OEM camera enumeration:** Specified in SRS §7 & Plan 1A; verify multi-lens selection, physical sub-camera filtering (Nothing), and guarded vendor ID probing (`52, 54, 56, 58` on Samsung) on hardware.
+- [x] **Multi-lens & OEM camera enumeration:** Verified 3 physical rear RAW+OIS lenses (`15MM` `id=2`, `24MM` `id=0`, `47MM` `id=3`) on `Nothing A059` with logical wrapper `id=4` cleanly deduplicated and `~100 ms` `closeAsync` lens switching.
 - [x] **WebGPU Dawn event pumping (`GPUInstance.processEvents()`):** Verified symmetrical 3-scope `pushErrorScope`/`popErrorScope` (`Validation`/`OutOfMemory`/`Internal`) and `buffer.mapAsync` polling (`200 µs` park loop + timeout) on physical `Nothing A059` Vulkan/Dawn hardware with zero deadlocks.
 - [x] **Post-RAW sensitivity boost, `BaselineExposure` & neutral sanity check:** Verified off-locus 48-step bisection and real-frame white balance stability on `Nothing A059`.
 - [ ] **RAW buffer dimension mismatch, `Location.time == 0` guard & spool integrity before C2PA signing:** Specified in SRS §4.3, §7 & Plan 1A; verify exact spool byte-count/SHA-256 gating so truncated RAW frames stay unsigned and `location.time` is normalized when C2PA lands in Phase 3.
@@ -131,3 +131,27 @@ Street Mono changed both look and ratio. Long press reassigned GRID to HISTO and
 - Spatial compute uses overlapping f32 workgroup tiles, separable guidance, and equivalent luminance-orthogonal residual filtering. JPEG lookup uses indexed storage buffers. The Android 13+ preview uses the platform-decoded texture and half-float tables with a runtime shader. Older devices retain passthrough. The histogram samples the camera texture before display effects.
 - Utility remapping currently covers two slots. The gallery pages by timestamp and row ID, collecting the resulting index in memory. It reads the existing DCIM and Pictures folders permitted by scoped storage. The provenance display remains unsigned.
 - Still open for sign-off are calibrated preview-to-JPEG comparisons, high-ISO scene and seam review, interactive file picker coverage, device timing for overlays and feedback, variable-aperture hardware trials, permission and location lifecycle trials, cache pressure, and private-data-free UI evidence for review. Use a controlled chart, locked light and framing, each look, and the same test table at 0/50/100%. Compare aligned pixels before overlays and verify that toggling preview aids leaves deterministic render bytes unchanged.
+
+---
+
+## Phase 3 device, merge & release verification (2026-12-29)
+
+### Automated gates
+
+- `./gradlew ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug assembleRelease --no-daemon`: **PASS** (`0` ktlint violations, `0` Detekt issues under `maxIssues: 0`, `0` Android Lint errors, `47/47` JVM unit tests green including `C2paManifestBuilderTest`, `MultiFrameControllerTest`, `IntervalometerTest`, and `RawJpgCombinerTest`).
+- `apksigner verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk`: **PASS** (APK Signature Scheme v2 verified, `1` signer, SHA-256 `8100d899e7ea43a6ff3d477fa6fb0ddcf5fd1fc19f897476a4221f4d1310b6cf`).
+- Added `.github/workflows/release.yml` (tag `v*` + `workflow_dispatch`, decodes `FRMLN_KEYSTORE_BASE64`, wires `FRMLN_C2PA_TSA_URL`, verifies signed APK/AAB) and `docs/DEVICE_MATRIX.md`.
+
+### Physical `Nothing A059` Phase 3 & `JPG + RAW` Merge Verification
+
+- **Perfected `5×4` Camera HUD Preserved (`UI_UX_STANDARDS.md`):** Verified live UI bounds on `Nothing A059` (`1080×2392`): top rail `ROLL | WB | GRID | LOOK | TOOLS` sits flush at exact `216 px` (`1080/5`) column boundaries directly above `LENS / MODE / FOCUS | EV + Shutter | SPEED | ISO` with `0 px` dead gap against the `2:3` live viewfinder (`1585 px` bottom seam).
+- **Multi-Frame Tools (`TOOLS` Sheet):** Verified `AEB Bracketing (-1 / 0 / +1 EV)` and `Intervalometer (5s × 10)` render cleanly inside `TOOLS` without adding rows or clutter to the primary `5×4` camera matrix.
+- **Live 12 MP `JPG + RAW` Merge (`RawJpgCombiner` + `FilmRoll`):**
+  - Initial physical-device merge on a `4092 × 2728` capture caught a Java-heap OOM (`44.6 MB` array allocation vs `38.8 MB` free heap). Refactored `RawJpgCombiner` to in-place `128`-row banded strip fusion (`< 4 MB` JVM heap) and verified end-to-end completion on `Nothing A059` with animated linear progress (`0%..100%`) and stage telemetry (`VERIFYING C2PA SIGNATURES` -> `DECODING 16-BIT RAW & JPG` -> `FUSING MICRO-DETAIL & TONE` -> `WRITING & SIGNING MASTER`).
+  - **Measured Photo Output (`FRMLN_261229_230557_992_NEUT`):**
+    - Dimensions: `4092 × 2728` (exact parity with graded JPEG; `5,327,769` bytes vs `4,347,147` bytes original).
+    - **Laplacian sharpness variance:** `377.23` (original JPG) -> **`586.87`** (combined master) = **`+55.6%` micro-detail sharpness gain**.
+    - **Color fidelity (`mean |Δ(R-G)|`):** `1.01 / 255` (`< 0.4%` chroma drift; graded look preserved).
+    - **C2PA provenance:** `matched=true` (`VERIFIED MERGE` badge) and embedded C2PA manifest containing `frmln.combined: true` confirmed in the combined master.
+  - Visual screenshot inspection also caught and fixed two gallery polish items: clipped zoomed pager bounds (`.clipToBounds()`) so zoomed frames never overlap top/bottom bars, and tightened badge color matching so `UNVERIFIED` renders amber rather than green.
+
