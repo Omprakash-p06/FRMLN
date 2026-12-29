@@ -22,8 +22,16 @@ fn grade(working:vec3f)->vec3f {
  return select(1.055*pow(c,vec3f(1/2.4))-0.055,12.92*c,c<=vec3f(0.0031308));
 }
 @compute @workgroup_size(8,8)
-fn main(@builtin(global_invocation_id) id:vec3u) {
+fn main(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_id) local:vec3u) {
+ // Load each shaded mosaic value once, including the 2-pixel halo.
+ for(var i=local.y*8u+local.x;i<144u;i+=64u){
+   let x=i32(id.x-local.x+i%12u)-2;
+   let y=i32(id.y-local.y+i/12u);
+   tile[i]=sensorAt(min(x,i32(p[0])+1),min(y,i32(p[1])+3));
+ }
+ workgroupBarrier();
  if(id.x>=u32(p[0])||id.y>=u32(p[1])){return;}
- let c=grade(spatial(develop(i32(id.x),i32(id.y)+2)));
- pixels[id.y*u32(p[0])+id.x]=pack4x8unorm(vec4f(c,1));
+ let site=((id.x&1u)+2u*((id.y+u32(p[2]))&1u))^u32(p[3]);
+ let c=grade(spatial(develop(i32(local.x)+2,i32(local.y)+2,site)));
+ pixels[id.y*u32(p[0])+id.x]=pack4x8unorm(vec4f(c.bgr,1));
 }

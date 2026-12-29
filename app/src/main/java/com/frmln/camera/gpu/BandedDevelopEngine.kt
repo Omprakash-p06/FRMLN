@@ -2,6 +2,7 @@ package com.frmln.camera.gpu
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.core.graphics.createBitmap
 import androidx.webgpu.BufferUsage
 import androidx.webgpu.ErrorFilter
 import androidx.webgpu.GPU
@@ -186,7 +187,8 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
         target: File,
     ) = checked {
         val (width, height) = dimensions
-        val bitmap = Bitmap.createBitmap(crop.width, crop.height, Bitmap.Config.ARGB_8888)
+        val started = android.os.SystemClock.elapsedRealtime()
+        val bitmap = createBitmap(crop.width, crop.height)
         try {
             RandomAccessFile(file, "r").use { io ->
                 Bands(width, params).use { bands ->
@@ -209,15 +211,14 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
                                 words.get(colors, j * crop.width, crop.width)
                             }
                         }
-                        for (i in 0 until count * crop.width) {
-                            val c = colors[i]
-                            colors[i] = (c and 0xff00ff00.toInt()) or ((c and 255) shl 16) or ((c shr 16) and 255)
-                        }
                         bitmap.setPixels(colors, 0, crop.width, 0, top, crop.width, count)
                     }
                 }
             }
+            val ready = android.os.SystemClock.elapsedRealtime()
             target.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+            val encoded = android.os.SystemClock.elapsedRealtime()
+            android.util.Log.i("FRMLN", "develop ms=" + (ready - started) + " encode ms=" + (encoded - ready))
         } finally {
             bitmap.recycle()
         }

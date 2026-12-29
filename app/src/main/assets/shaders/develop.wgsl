@@ -6,7 +6,7 @@
 fn gain(i:u32,j:u32,c:u32)->f32 {
  return p[32u+4u*(i+j*u32(p[12]))+c];
 }
-fn sampleAt(x0:i32,y:i32)->f32 {
+fn sensorAt(x0:i32,y:i32)->f32 {
  let w=i32(p[0]);
  let x=min(abs(x0),2*w-2-abs(x0));
  let row=y+i32(p[2])-2;
@@ -24,7 +24,11 @@ fn sampleAt(x0:i32,y:i32)->f32 {
            mix(gain(a.x,b.y,c),gain(b.x,b.y,c),f.x),f.y);
  return (v-p[4u+s])/(p[8]-p[4u+s])*g;
 }
-fn develop(x:i32,y:i32)->vec3f {
+var<workgroup> tile: array<f32,144>;
+
+fn sampleAt(x:i32,y:i32)->f32 {return tile[u32(y*12+x)];}
+
+fn develop(x:i32,y:i32,site:u32)->vec3f {
  let z=sampleAt(x,y);
  let h=sampleAt(x-1,y)+sampleAt(x+1,y);
  let v=sampleAt(x,y-1)+sampleAt(x,y+1);
@@ -35,7 +39,7 @@ fn develop(x:i32,y:i32)->vec3f {
  let opposite=(12*z+4*d-3*(a+b))/16;
  let l=(10*z+8*h+b-2*(d+a))/16;
  let t=(10*z+8*v+a-2*(d+b))/16;
- let site=u32((x&1)+2*((y+i32(p[2]))&1))^u32(p[3]);
+
  var rgb=vec3f(z,g,opposite);
  if(site==3u){rgb=rgb.bgr;}
  if(site==1u){rgb=vec3f(l,z,t);}

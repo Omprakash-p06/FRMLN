@@ -6,6 +6,7 @@ import android.hardware.camera2.CameraManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.frmln.camera.camera.CameraCapabilityProbe
@@ -167,7 +168,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleCaptureFormat() {
         _uiState.update(CameraUiReducer::toggleCaptureFormat)
-        prefs.edit().putString("format", _uiState.value.captureFormat.name).apply()
+        prefs.edit { putString("format", _uiState.value.captureFormat.name) }
     }
 
     fun cycleMode() {
@@ -180,7 +181,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun cycleLook() {
         _uiState.update(CameraUiReducer::cycleLook)
-        prefs.edit().putString("look", _uiState.value.look.name).apply()
+        prefs.edit { putString("look", _uiState.value.look.name) }
     }
 
     fun stepRatio(delta: Int = 1) {
