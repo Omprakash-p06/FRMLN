@@ -102,3 +102,32 @@ Countermeasures for all six platform edge cases below are now specified in `docs
 - [ ] **RAW buffer dimension mismatch, `Location.time == 0` guard & spool integrity before C2PA signing:** Specified in SRS §4.3, §7 & Plan 1A; verify exact spool byte-count/SHA-256 gating so truncated RAW frames stay unsigned and `location.time` is normalized when C2PA lands in Phase 3.
 - [x] **Camera session eviction retry backoff:** Bounded `1s -> 2s -> 4s -> 8s` backoff wired in `CameraSessionController`.
 - [ ] **Testing infrastructure rollout (Phase 2+):** Wire Kotest, Turbine, PITest, Konsist, Paparazzi/Roborazzi, and headless WGSL/`tint` CI jobs per `docs/TESTING_AND_PR_STANDARDS.md` as Phase 2/3 subsystems land.
+
+## Phase 2 device and build record (2026-12-29)
+
+Local checkpoint `checkpoint/phase-1-e9774fb` points to the clean Phase 1 build. Work continued on `feat/phase-two`. No camera frames or location records belong in version control.
+
+### Automated evidence
+
+- `gradlew.bat ktlintCheck detekt testDebugUnitTest lintDebug assembleDebug` passed. JVM suite had 31 tests. Android lint reported 0 errors and 41 warnings. Review the lint report before release.
+- `python tools/generate_looks.py` regenerated all three 33-cubed signed direction tables twice. Each run checked 35,937 rows per look against the packed float32 data within 1e-6. Source Cubes stay in the ignored build directory.
+- Physical A059, Android 17. The initial connected suite passed two tests. The expanded instrumentation suite passed all three using AndroidJUnitRunner. It exercised the preview effect setup for all looks with overlays, local Cube import, duplicate detection, reload, corruption rejection and removal, and the real WebGPU and JPEG pipeline. On a 128 x 130 flat synthetic frame, the center column across every row including both strip boundaries matched the expected gray within two codes at 0%, 50% and 100% black LUT mix.
+- The expanded shader initially missed the 250 ms startup budget at 317 ms after warmup. Reducing redundant self-test rows retained all four Bayer layouts and produced a 111 ms passing run. Initialization is timed separately.
+
+### Local capture evidence
+
+| Look | DNG DefaultCropSize and decoded JPEG | Request to RAW handoff | Development | JPEG encode |
+| --- | --- | ---: | ---: | ---: |
+| NEUT | 4080 x 2720 | 540 ms | 2420 ms | 270 ms |
+| MONO | 3072 x 3072 | 498 ms | 2820 ms | 651 ms |
+| CHRM | 4080 x 3060 | 619 ms | 2695 ms | 533 ms |
+
+All three decoded RAW planes were 4080 x 3072. MONO had zero mean absolute red-blue difference. Timings are individual trials, with gallery activity during some saves. Shutter submission took 9 to 22 ms. This does not establish sustained throughput or a 150 ms physical handoff.
+
+Street Mono changed both look and ratio. Long press reassigned GRID to HISTO and back. Opening the roll during processing exposed a stale DNG-only row. A successful paired save now refreshes the roll. CHRM retest showed the completed pair. Detail actions previously fell below the visible viewport. Retesting confirmed visible bounds for Share JPG, Share DNG and Delete. No actual share or deletion of captures was performed.
+
+### Implementation choices and remaining acceptance checks
+
+- Spatial compute uses overlapping f32 workgroup tiles, separable guidance, and equivalent luminance-orthogonal residual filtering. JPEG lookup uses indexed storage buffers. The Android 13+ preview uses the platform-decoded texture and half-float tables with a runtime shader. Older devices retain passthrough. The histogram samples the camera texture before display effects.
+- Utility remapping currently covers two slots. The gallery pages by timestamp and row ID, collecting the resulting index in memory. It reads the existing DCIM and Pictures folders permitted by scoped storage. The provenance display remains unsigned.
+- Still open for sign-off are calibrated preview-to-JPEG comparisons, high-ISO scene and seam review, interactive file picker coverage, device timing for overlays and feedback, variable-aperture hardware trials, permission and location lifecycle trials, cache pressure, and private-data-free UI evidence for review. Use a controlled chart, locked light and framing, each look, and the same test table at 0/50/100%. Compare aligned pixels before overlays and verify that toggling preview aids leaves deterministic render bytes unchanged.
