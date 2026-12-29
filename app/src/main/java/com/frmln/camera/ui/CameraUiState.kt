@@ -134,6 +134,7 @@ data class CameraUiState(
     val captureProgress: Float = 0f,
     val processingProgress: Float = 0f,
     val capturePulseId: Int = 0,
+    val modeHintPulseId: Int = 0,
     val copyrightLabel: String = "",
     val notice: String = "",
     val evIndex: Int = 0,
@@ -154,6 +155,14 @@ data class CameraUiState(
      * Convenience flag reflecting whether GPU grading and companion JPEG output are skipped.
      */
     val isRawOnly: Boolean get() = captureFormat == CaptureFormat.RAW_ONLY
+
+    val isSpeedEditable: Boolean get() = mode == CameraMode.S || mode == CameraMode.M
+
+    val isIsoEditable: Boolean get() = mode == CameraMode.M
+
+    val isFocusEditable: Boolean get() = mode == CameraMode.S || mode == CameraMode.M
+
+    val isEvEditable: Boolean get() = mode != CameraMode.M
 
     /**
      * Shutter stays enabled in RAW-Only even when the GPU pipeline is unavailable.

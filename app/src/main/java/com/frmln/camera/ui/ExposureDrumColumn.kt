@@ -5,7 +5,6 @@ package com.frmln.camera.ui
 import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,18 +36,18 @@ import com.frmln.camera.ui.theme.FrmlnTextStyles
 import com.frmln.camera.ui.theme.SansFamily
 import com.frmln.camera.ui.theme.TABULAR_NUMERALS
 
-private const val DRUM_DRAG_STEP_DP = 26f
+private const val DRUM_DRAG_STEP_DP = 24f
 
 internal data class ExposureDrumSpec(
     val label: String,
     val prevText: String,
     val currentText: String,
     val nextText: String,
-    val isLocked: Boolean,
+    val isEditable: Boolean,
     val accent: Color,
     val enabled: Boolean,
     val onStep: (Int) -> Boolean,
-    val onReset: () -> Unit,
+    val onLockedAttempt: () -> Unit,
     val onFeedback: (Boolean) -> Unit,
 )
 
@@ -75,11 +74,11 @@ internal fun SpeedDrumColumn(
                 prevText = values.getOrNull(activeIdx - 1)?.let(ExposureLadders::formatDrumShutter).orEmpty(),
                 currentText = currText,
                 nextText = values.getOrNull(activeIdx + 1)?.let(ExposureLadders::formatDrumShutter).orEmpty(),
-                isLocked = ctx.state.mode != CameraMode.P,
+                isEditable = ctx.state.isSpeedEditable,
                 accent = ctx.accent,
                 enabled = ctx.enabled,
                 onStep = { delta -> vm.adjust("SS", delta) },
-                onReset = { vm.adjust("SS", 0) },
+                onLockedAttempt = { vm.signalModeLocked("SPEED") },
                 onFeedback = { boundary -> vm.playCue(MechanicalCue.DIAL_TICK, boundary) },
             ),
         modifier = modifier,
@@ -106,11 +105,11 @@ internal fun IsoDrumColumn(
                 prevText = values.getOrNull(activeIdx - 1)?.toString().orEmpty(),
                 currentText = values.getOrNull(activeIdx)?.toString() ?: ctx.state.isoDisplay,
                 nextText = values.getOrNull(activeIdx + 1)?.toString().orEmpty(),
-                isLocked = ctx.state.mode == CameraMode.M,
+                isEditable = ctx.state.isIsoEditable,
                 accent = ctx.accent,
                 enabled = ctx.enabled,
                 onStep = { delta -> vm.adjust("ISO", delta) },
-                onReset = { vm.adjust("ISO", 0) },
+                onLockedAttempt = { vm.signalModeLocked("ISO") },
                 onFeedback = { boundary -> vm.playCue(MechanicalCue.DIAL_TICK, boundary) },
             ),
         modifier = modifier,
@@ -123,24 +122,8 @@ internal fun ExposureDrumColumn(
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
-    val neighborColor = if (spec.isLocked) FrmlnColors.TextMuted else FrmlnColors.TextGhost
-    val dragMod =
-        if (spec.enabled) {
-            Modifier.pointerInput(spec.label, spec.onStep) {
-                var travel = 0f
-                detectVerticalDragGestures(onDragStart = { travel = 0f }) { change, dragY ->
-                    change.consume()
-                    travel += -dragY / DRUM_DRAG_STEP_DP.dp.toPx()
-                    val steps = travel.toInt()
-                    if (steps != 0) {
-                        stepDrum(spec, steps, view)
-                        travel -= steps
-                    }
-                }
-            }
-        } else {
-            Modifier
-        }
+    val neighborColor = if (spec.isEditable) FrmlnColors.TextMuted else FrmlnColors.TextGhost
+    val dragMod = if (spec.enabled) Modifier.drumDragModifier(spec, view) else Modifier
 
     Column(
         modifier =
@@ -148,15 +131,78 @@ internal fun ExposureDrumColumn(
                 .background(FrmlnColors.DeepBlack)
                 .then(dragMod)
                 .semantics {
-                    contentDescription = "${spec.label} ${spec.currentText} ${if (spec.isLocked) "manual" else "auto"}"
+                    val stateLabel = if (spec.isEditable) "manual" else "auto locked"
+                    contentDescription = "${spec.label} ${spec.currentText} $stateLabel"
                 },
     ) {
-        DrumNeighborSlot(spec.prevText, neighborColor, spec.enabled, { stepDrum(spec, -1, view) }, Modifier.weight(1f))
+        DrumNeighborSlot(
+            spec.prevText,
+            neighborColor,
+            spec.enabled,
+            { handleSlotTap(spec, -1, view) },
+            Modifier.weight(1f),
+        )
         HorizontalHairline()
-        DrumActiveSlot(spec, Modifier.weight(1f))
+        DrumActiveSlot(spec, { if (!spec.isEditable) rejectLocked(spec, view) }, Modifier.weight(1f))
         HorizontalHairline()
-        DrumNeighborSlot(spec.nextText, neighborColor, spec.enabled, { stepDrum(spec, 1, view) }, Modifier.weight(1f))
+        DrumNeighborSlot(
+            spec.nextText,
+            neighborColor,
+            spec.enabled,
+            { handleSlotTap(spec, 1, view) },
+            Modifier.weight(1f),
+        )
     }
+}
+
+private fun Modifier.drumDragModifier(
+    spec: ExposureDrumSpec,
+    view: View,
+): Modifier =
+    pointerInput(spec.label, spec.isEditable) {
+        var travel = 0f
+        var alerted = false
+        detectVerticalDragGestures(
+            onDragStart = {
+                travel = 0f
+                alerted = false
+            },
+        ) { change, dragY ->
+            change.consume()
+            if (!spec.isEditable) {
+                if (!alerted) {
+                    alerted = true
+                    rejectLocked(spec, view)
+                }
+            } else {
+                travel += -dragY / DRUM_DRAG_STEP_DP.dp.toPx()
+                val steps = travel.toInt()
+                if (steps != 0) {
+                    stepDrum(spec, steps, view)
+                    travel -= steps
+                }
+            }
+        }
+    }
+
+private fun handleSlotTap(
+    spec: ExposureDrumSpec,
+    delta: Int,
+    view: View,
+) {
+    if (spec.isEditable) {
+        stepDrum(spec, delta, view)
+    } else {
+        rejectLocked(spec, view)
+    }
+}
+
+private fun rejectLocked(
+    spec: ExposureDrumSpec,
+    view: View,
+) {
+    HapticFeedbackController.lockedReject(view)
+    spec.onLockedAttempt()
 }
 
 private fun stepDrum(
@@ -198,37 +244,24 @@ private fun DrumNeighborSlot(
 @Composable
 private fun DrumActiveSlot(
     spec: ExposureDrumSpec,
+    onTapLocked: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val view = LocalView.current
-    val activeColor = if (spec.isLocked) FrmlnColors.TextPrimary else FrmlnColors.TextMuted
-    val bgColor = if (spec.isLocked) FrmlnColors.ModuleSurface else FrmlnColors.DeepBlack
-    val resetMod =
-        if (spec.enabled) {
-            Modifier.pointerInput(spec.label, spec.onReset) {
-                detectTapGestures(
-                    onDoubleTap = {
-                        spec.onReset()
-                        spec.onFeedback(false)
-                        HapticFeedbackController.moduleClick(view)
-                    },
-                )
-            }
-        } else {
-            Modifier
-        }
+    val activeColor = if (spec.isEditable) FrmlnColors.TextPrimary else FrmlnColors.TextMuted
+    val bgColor = if (spec.isEditable) FrmlnColors.ModuleSurface else FrmlnColors.DeepBlack
+    val clickMod = if (spec.enabled && !spec.isEditable) Modifier.clickable(onClick = onTapLocked) else Modifier
 
     Box(
         modifier =
             modifier
                 .fillMaxWidth()
                 .background(bgColor)
-                .then(resetMod)
+                .then(clickMod)
                 .padding(horizontal = 6.dp, vertical = 5.dp),
     ) {
         DrumSlotHeader(
             label = spec.label,
-            isLocked = spec.isLocked,
+            isEditable = spec.isEditable,
             accent = spec.accent,
             modifier = Modifier.align(Alignment.TopCenter),
         )
@@ -237,7 +270,7 @@ private fun DrumActiveSlot(
             style =
                 FrmlnTextStyles.DrumValue.copy(
                     fontFamily = SansFamily,
-                    fontWeight = if (spec.isLocked) FontWeight.SemiBold else FontWeight.Medium,
+                    fontWeight = if (spec.isEditable) FontWeight.SemiBold else FontWeight.Medium,
                     fontSize = 18.sp,
                     fontFeatureSettings = TABULAR_NUMERALS,
                     color = activeColor,
@@ -251,7 +284,7 @@ private fun DrumActiveSlot(
 @Composable
 private fun DrumSlotHeader(
     label: String,
-    isLocked: Boolean,
+    isEditable: Boolean,
     accent: Color,
     modifier: Modifier = Modifier,
 ) {
@@ -265,11 +298,11 @@ private fun DrumSlotHeader(
             style =
                 FrmlnTextStyles.MicroLabel.copy(
                     fontSize = 9.sp,
-                    color = if (isLocked) FrmlnColors.TextSecondary else FrmlnColors.TextGhost,
+                    color = if (isEditable) FrmlnColors.TextSecondary else FrmlnColors.TextGhost,
                 ),
             maxLines = 1,
         )
-        if (isLocked) {
+        if (isEditable) {
             Box(
                 modifier = Modifier.size(FrmlnDimens.ActiveDotSize).clip(CircleShape).background(accent),
             )

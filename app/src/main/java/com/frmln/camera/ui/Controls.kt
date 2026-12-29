@@ -2,54 +2,98 @@
 
 package com.frmln.camera.ui
 
+import android.view.View
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import com.frmln.camera.audio.HapticFeedbackController
+import com.frmln.camera.audio.MechanicalCue
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.log2
 import kotlin.math.pow
-import kotlin.math.round
 import kotlin.math.roundToInt
 
-internal fun Modifier.vernier(
+private const val EV_STEP_DP = 12f
+private const val FOCUS_STEP_DP = 10f
+
+internal fun Modifier.focusControlModifier(
     vm: CameraViewModel,
-    key: String,
-    onTick: (boundary: Boolean) -> Unit = {},
-) = pointerInput(vm, key) {
-    detectTapGestures(
-        onDoubleTap = {
-            vm.adjust(key, 0)
-            onTick(false)
-        },
-        onTap = {
-            if (key == "LENS" || key == "FOCUS") {
-                val clamped = vm.adjust(key, 1)
-                onTick(clamped)
+    editable: Boolean,
+    view: View,
+): Modifier =
+    clickable {
+        if (editable) {
+            vm.toggleFocusMode()
+            HapticFeedbackController.moduleClick(view)
+        } else {
+            HapticFeedbackController.lockedReject(view)
+            vm.signalModeLocked("FOCUS")
+        }
+    }.pointerInput(vm, editable) {
+        var travel = 0f
+        var alerted = false
+        detectHorizontalDragGestures(
+            onDragStart = {
+                travel = 0f
+                alerted = false
+            },
+        ) { change, dx ->
+            change.consume()
+            if (!editable) {
+                if (!alerted) {
+                    alerted = true
+                    HapticFeedbackController.lockedReject(view)
+                    vm.signalModeLocked("FOCUS")
+                }
+            } else {
+                travel += dx / FOCUS_STEP_DP.dp.toPx()
+                val steps = travel.toInt()
+                if (steps != 0) {
+                    val clamped = vm.adjust("FOCUS", steps)
+                    vm.playCue(MechanicalCue.DIAL_TICK, clamped)
+                    HapticFeedbackController.dialTick(view, clamped)
+                    travel -= steps
+                }
             }
-        },
-    )
-}.pointerInput(vm, key) {
-    var travel = 0f
-    detectHorizontalDragGestures(onDragStart = { travel = 0f }) { change, x ->
-        change.consume()
-        travel += x / 18.dp.toPx()
-        val ticks = travel.toInt()
-        if (ticks != 0) {
-            val clamped = vm.adjust(key, ticks)
-            onTick(clamped)
-            travel -= ticks
         }
     }
-}
 
-internal fun step(
-    value: Double,
-    base: Double,
-    ticks: Int,
-) = base * 2.0.pow((round(3 * log2(value / base)) + ticks) / 3)
+internal fun Modifier.evControlModifier(
+    vm: CameraViewModel,
+    evUnit: Float,
+    view: View,
+    onSubStep: (Float) -> Unit,
+): Modifier =
+    pointerInput(vm) {
+        detectTapGestures(
+            onDoubleTap = {
+                vm.adjust("EV", 0)
+                vm.playCue(MechanicalCue.MODULE_CLICK)
+                HapticFeedbackController.moduleClick(view)
+            },
+        )
+    }.pointerInput(vm, evUnit) {
+        var travel = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { travel = 0f },
+            onDragEnd = { onSubStep(0f) },
+            onDragCancel = { onSubStep(0f) },
+        ) { change, dx ->
+            change.consume()
+            travel += dx / EV_STEP_DP.dp.toPx()
+            val ticks = travel.toInt()
+            if (ticks != 0) {
+                val clamped = vm.adjust("EV", ticks)
+                vm.playCue(MechanicalCue.DIAL_TICK, clamped)
+                HapticFeedbackController.dialTick(view, clamped)
+                travel -= ticks
+            }
+            onSubStep((travel * evUnit).coerceIn(-evUnit, evUnit))
+        }
+    }
 
 internal fun shutterText(time: Long): String = ExposureLadders.formatDrumShutter(time)
 
@@ -59,6 +103,16 @@ internal fun formatEv(
 ): String {
     val ev = index * unit
     return if (abs(ev) < 0.05f) "0" else String.format(Locale.US, "%+.1f", ev)
+}
+
+internal fun formatFocusMeters(diopters: Float): String {
+    if (diopters < 0.1f) return "INF"
+    val meters = 1f / diopters
+    return if (meters >= 10f) {
+        String.format(Locale.US, "%.0fM", meters)
+    } else {
+        String.format(Locale.US, "%.1fM", meters)
+    }
 }
 
 internal data class AdjustOutcome(
@@ -72,38 +126,30 @@ private fun CameraUiState.manual(
 ): AdjustOutcome {
     val caps = checkNotNull(capabilities)
     return when (key) {
-        "SS" -> {
-            val stepped = ExposureLadders.stepShutter(shutter, ticks, caps.exposureTimeRangeNs)
-            AdjustOutcome(
-                state =
-                    copy(
-                        shutter = stepped.value,
-                        shutterDisplay = shutterText(stepped.value),
-                        mode = if (mode == CameraMode.P) CameraMode.S else mode,
-                    ),
-                clamped = stepped.clamped,
-            )
-        }
-        "ISO" -> {
-            val stepped = ExposureLadders.stepIso(sensitivity, ticks, caps.sensitivityRange)
-            AdjustOutcome(
-                state =
-                    copy(
-                        mode = CameraMode.M,
-                        sensitivity = stepped.value,
-                        isoDisplay = stepped.value.toString(),
-                    ),
-                clamped = stepped.clamped,
-            )
-        }
+        "SS" ->
+            if (!isSpeedEditable) {
+                AdjustOutcome(this, clamped = true)
+            } else {
+                val stepped = ExposureLadders.stepShutter(shutter, ticks, caps.exposureTimeRangeNs)
+                AdjustOutcome(
+                    state = copy(shutter = stepped.value, shutterDisplay = shutterText(stepped.value)),
+                    clamped = stepped.clamped,
+                )
+            }
+        "ISO" ->
+            if (!isIsoEditable) {
+                AdjustOutcome(this, clamped = true)
+            } else {
+                val stepped = ExposureLadders.stepIso(sensitivity, ticks, caps.sensitivityRange)
+                AdjustOutcome(
+                    state = copy(sensitivity = stepped.value, isoDisplay = stepped.value.toString()),
+                    clamped = stepped.clamped,
+                )
+            }
         "LENS" ->
             if (caps.hasVariableAperture) {
                 AdjustOutcome(
-                    state =
-                        copy(
-                            stop = Math.floorMod(stop + ticks, caps.availableApertures.size),
-                            mode = if (mode == CameraMode.P) CameraMode.S else mode,
-                        ),
+                    state = copy(stop = Math.floorMod(stop + ticks, caps.availableApertures.size)),
                 )
             } else {
                 AdjustOutcome(this)
@@ -114,10 +160,12 @@ private fun CameraUiState.manual(
 
 private fun CameraUiState.adjustEv(ticks: Int): AdjustOutcome {
     val caps = checkNotNull(capabilities)
-    val unit = caps.aeCompensationStep?.takeIf { it > 0 } ?: return AdjustOutcome(this, clamped = true)
-    val range = caps.aeCompensationRange ?: 0..0
-    val desired = ((unit * evIndex + ticks / 3f).coerceIn(-3f, 3f) / unit).roundToInt()
-    val index = desired.coerceIn(range)
+    val unit = caps.aeCompensationStep?.takeIf { it > 0f } ?: return AdjustOutcome(this, clamped = true)
+    val hwRange = caps.aeCompensationRange ?: 0..0
+    val maxIdx = (3f / unit).roundToInt().coerceAtLeast(1)
+    val effectiveMin = maxOf(hwRange.first, -maxIdx)
+    val effectiveMax = minOf(hwRange.last, maxIdx)
+    val index = (evIndex + ticks).coerceIn(effectiveMin, effectiveMax)
     val clamped = index == evIndex && ticks != 0
     return AdjustOutcome(
         state = copy(evIndex = index, evDisplay = formatEv(index, unit)),
@@ -131,8 +179,6 @@ private fun reset(
 ): CameraUiState =
     when (key) {
         "FOCUS" -> s.copy(focus = -1f, focusDisplay = "AUTO")
-        "SS" -> s.copy(mode = CameraMode.P)
-        "ISO" -> if (s.mode == CameraMode.M) s.copy(mode = CameraMode.S) else s
         "EV" -> s.copy(evIndex = 0, evDisplay = "0")
         else -> s
     }
@@ -147,7 +193,7 @@ internal fun CameraViewModel.adjust(
         when {
             ticks == 0 -> AdjustOutcome(reset(s, key))
             key == "FOCUS" -> adjustFocus(s, caps.minFocusDistanceDiopters, ticks)
-            key == "EV" && s.mode != CameraMode.M -> s.adjustEv(ticks)
+            key == "EV" && s.isEvEditable -> s.adjustEv(ticks)
             caps.supportsManualSensor -> s.manual(key, ticks)
             else -> AdjustOutcome(s)
         }
@@ -160,23 +206,17 @@ private fun adjustFocus(
     minFocusDiopters: Float?,
     ticks: Int,
 ): AdjustOutcome {
-    val limit = minFocusDiopters?.takeIf { it > 0 } ?: return AdjustOutcome(s, clamped = true)
-    val base = if (s.focus < 0f) 0f else s.focus
-    val raw = base + ticks * limit / 24f
-    val d = raw.coerceIn(0f, limit)
-    val label =
-        if (d < 0.1f) {
-            "INF"
-        } else {
-            val meters = 1f / d
-            if (meters >= 10f) {
-                String.format(Locale.US, "%.0fM", meters)
-            } else {
-                String.format(Locale.US, "%.1fM", meters)
-            }
-        }
-    return AdjustOutcome(
-        state = s.copy(focus = d, focusDisplay = label),
-        clamped = raw != d,
-    )
+    val limit = minFocusDiopters?.takeIf { it > 0f }
+    return if (!s.isFocusEditable || limit == null) {
+        AdjustOutcome(s, clamped = true)
+    } else {
+        val current = if (s.focus < 0f) 0f else s.focus.coerceIn(0f, limit)
+        val norm = (current / limit).toDouble().coerceIn(0.0, 1.0).pow(1.0 / 1.6)
+        val nextNorm = (norm + ticks / 32.0).coerceIn(0.0, 1.0)
+        val nextDiopters = (limit * nextNorm.pow(1.6)).toFloat().coerceIn(0f, limit)
+        AdjustOutcome(
+            state = s.copy(focus = nextDiopters, focusDisplay = formatFocusMeters(nextDiopters)),
+            clamped = (nextNorm == 0.0 && ticks < 0) || (nextNorm == 1.0 && ticks > 0),
+        )
+    }
 }

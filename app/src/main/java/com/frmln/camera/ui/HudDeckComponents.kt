@@ -2,10 +2,12 @@
 
 package com.frmln.camera.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,13 +21,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -41,11 +48,12 @@ import com.frmln.camera.audio.MechanicalCue
 import com.frmln.camera.ui.theme.FrmlnColors
 import com.frmln.camera.ui.theme.FrmlnDimens
 import com.frmln.camera.ui.theme.FrmlnTextStyles
-import kotlin.math.abs
+import kotlinx.coroutines.delay
 
 private const val SHUTTER_COLUMN_WEIGHT = 2f
 private const val SIDE_COLUMN_WEIGHT = 1f
 private const val DIMMED_DECK_ALPHA = 0.28f
+private const val MODE_HINT_DURATION_MS = 480L
 
 internal data class DeckContext(
     val state: CameraUiState,
@@ -60,6 +68,7 @@ private data class GridCellSpec(
     val showAccentDot: Boolean,
     val accent: Color,
     val description: String,
+    val bgColor: Color = FrmlnColors.DeepBlack,
 )
 
 @Composable
@@ -170,7 +179,7 @@ private fun LensCell(
                         append("MM")
                     }
                 },
-            style = FrmlnTextStyles.HeroValue.copy(fontSize = 20.sp, color = FrmlnColors.TextPrimary),
+            style = FrmlnTextStyles.HeroValue.copy(fontSize = 21.sp, color = FrmlnColors.TextPrimary),
             maxLines = 1,
         )
     }
@@ -182,6 +191,20 @@ private fun ModeCell(
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
+    var highlighted by remember { mutableStateOf(false) }
+    LaunchedEffect(ctx.state.modeHintPulseId) {
+        if (ctx.state.modeHintPulseId > 0) {
+            highlighted = true
+            delay(MODE_HINT_DURATION_MS)
+            highlighted = false
+        }
+    }
+    val pulseBg by animateColorAsState(
+        targetValue = if (highlighted) ctx.accent.copy(alpha = 0.24f) else FrmlnColors.DeepBlack,
+        animationSpec = tween(140),
+        label = "mode_hint_bg",
+    )
+    val borderMod = if (highlighted) Modifier.border(1.5.dp, ctx.accent) else Modifier
     val clickMod =
         if (ctx.enabled) {
             Modifier.clickable {
@@ -193,12 +216,20 @@ private fun ModeCell(
         }
 
     GridCellBox(
-        spec = GridCellSpec("MODE", FrmlnColors.TextPrimary, true, ctx.accent, "Mode ${ctx.state.mode.deckLabel}"),
-        modifier = modifier.then(clickMod),
+        spec =
+            GridCellSpec(
+                label = "MODE",
+                labelColor = if (highlighted) ctx.accent else FrmlnColors.TextPrimary,
+                showAccentDot = true,
+                accent = ctx.accent,
+                description = "Mode ${ctx.state.mode.deckLabel}",
+                bgColor = pulseBg,
+            ),
+        modifier = modifier.then(borderMod).then(clickMod),
     ) {
         Text(
             text = ctx.state.mode.deckLabel,
-            style = FrmlnTextStyles.HeroValue.copy(fontSize = 18.sp, color = FrmlnColors.TextPrimary),
+            style = FrmlnTextStyles.HeroValue.copy(fontSize = 19.sp, color = FrmlnColors.TextPrimary),
             maxLines = 1,
         )
     }
@@ -210,40 +241,27 @@ private fun FocusCell(
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
-    val isManualFocus = ctx.state.focus >= 0f
+    val editable = ctx.state.isFocusEditable
+    val isManualFocus = editable && ctx.state.focus >= 0f
     val labelColor = if (isManualFocus) FrmlnColors.TextPrimary else FrmlnColors.TextMuted
-    val vm = ctx.actions.vm
     val gestureMod =
-        if (ctx.enabled) {
-            Modifier
-                .pointerInput(vm) {
-                    detectTapGestures(
-                        onTap = {
-                            vm.toggleFocusMode()
-                            HapticFeedbackController.moduleClick(view)
-                        },
-                        onDoubleTap = {
-                            vm.adjust("FOCUS", 0)
-                            vm.playCue(MechanicalCue.MODULE_CLICK)
-                            HapticFeedbackController.moduleClick(view)
-                        },
-                    )
-                }
-                .vernier(vm, "FOCUS") { boundary ->
-                    vm.playCue(MechanicalCue.DIAL_TICK, boundary)
-                    HapticFeedbackController.dialTick(view, boundary)
-                }
-        } else {
-            Modifier
-        }
+        if (ctx.enabled) Modifier.focusControlModifier(ctx.actions.vm, editable, view) else Modifier
 
     GridCellBox(
-        spec = GridCellSpec("FOCUS", labelColor, isManualFocus, ctx.accent, "Focus ${ctx.state.focusDisplay}"),
+        spec =
+            GridCellSpec(
+                label = "FOCUS",
+                labelColor = labelColor,
+                showAccentDot = isManualFocus,
+                accent = ctx.accent,
+                description = "Focus ${ctx.state.focusDisplay}",
+                bgColor = if (isManualFocus) FrmlnColors.ModuleSurface else FrmlnColors.DeepBlack,
+            ),
         modifier = modifier.then(gestureMod),
     ) {
         Text(
             text = ctx.state.focusDisplay,
-            style = FrmlnTextStyles.TileValue.copy(fontSize = 17.sp, color = labelColor),
+            style = FrmlnTextStyles.TileValue.copy(fontSize = 18.sp, color = labelColor),
             maxLines = 1,
         )
     }
@@ -255,15 +273,13 @@ private fun EvCell(
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
-    val evActive = ctx.state.mode != CameraMode.M
-    val evUnit = ctx.state.capabilities?.aeCompensationStep ?: (1f / 3f)
-    val evStops = (ctx.state.evIndex * evUnit).coerceIn(-3f, 3f)
-    val scrubMod =
+    val evActive = ctx.state.isEvEditable
+    val evUnit = ctx.state.capabilities?.aeCompensationStep?.takeIf { it > 0f } ?: (1f / 3f)
+    val baseStops = (ctx.state.evIndex * evUnit).coerceIn(-3f, 3f)
+    var subStepFraction by remember { mutableFloatStateOf(0f) }
+    val gestureMod =
         if (ctx.enabled && evActive) {
-            Modifier.vernier(ctx.actions.vm, "EV") { boundary ->
-                ctx.actions.vm.playCue(MechanicalCue.DIAL_TICK, boundary)
-                HapticFeedbackController.dialTick(view, boundary)
-            }
+            Modifier.evControlModifier(ctx.actions.vm, evUnit, view) { subStepFraction = it }
         } else {
             Modifier
         }
@@ -272,7 +288,7 @@ private fun EvCell(
         modifier =
             modifier
                 .background(FrmlnColors.DeepBlack)
-                .then(scrubMod)
+                .then(gestureMod)
                 .padding(horizontal = 8.dp, vertical = 6.dp)
                 .semantics { contentDescription = "Exposure compensation ${ctx.state.evDisplay}" },
     ) {
@@ -286,16 +302,16 @@ private fun EvCell(
                 style = FrmlnTextStyles.MicroLabel.copy(color = if (evActive) ctx.accent else FrmlnColors.TextMuted),
             )
             EvTickRuler(
-                evStops = evStops,
+                evStops = (baseStops + subStepFraction).coerceIn(-3f, 3f),
                 accent = if (evActive) ctx.accent else FrmlnColors.TextMuted,
-                modifier = Modifier.weight(1f).height(12.dp).padding(start = 8.dp, end = 4.dp),
+                modifier = Modifier.weight(1f).height(14.dp).padding(start = 8.dp, end = 4.dp),
             )
         }
         Text(
             text = ctx.state.evDisplay,
             style =
                 FrmlnTextStyles.HeroValue.copy(
-                    fontSize = 23.sp,
+                    fontSize = 24.sp,
                     color = if (evActive) FrmlnColors.TextPrimary else FrmlnColors.TextSecondary,
                 ),
             modifier = Modifier.align(Alignment.Center).padding(top = 12.dp),
@@ -311,30 +327,41 @@ private fun EvTickRuler(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val tickCount = 7
-        val centerIdx = tickCount / 2
-        val stepX = size.width / (tickCount - 1).coerceAtLeast(1)
+        val centerX = size.width * 0.5f
+        val pxPerStop = size.width / 6.5f
         val centerY = size.height * 0.5f
 
-        for (i in 0 until tickCount) {
-            val x = i * stepX
-            if (i == centerIdx) {
-                drawLine(accent, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.5.dp.toPx())
-            } else {
-                drawCircle(FrmlnColors.TextMuted, radius = 1.1.dp.toPx(), center = Offset(x, centerY))
+        // Smooth sliding 1/3-stop ticks shifting 1:1 with live EV value
+        for (third in -9..9) {
+            val stop = third / 3f
+            val x = centerX + (stop - evStops) * pxPerStop
+            if (x in 0f..size.width) {
+                val isWholeStop = third % 3 == 0
+                val isZero = third == 0
+                if (isZero) {
+                    drawLine(
+                        color = FrmlnColors.TextPrimary.copy(alpha = 0.7f),
+                        start = Offset(x, 2.dp.toPx()),
+                        end = Offset(x, size.height - 2.dp.toPx()),
+                        strokeWidth = 1.2.dp.toPx(),
+                    )
+                } else {
+                    drawCircle(
+                        color = if (isWholeStop) FrmlnColors.TextSecondary else FrmlnColors.TextMuted,
+                        radius = if (isWholeStop) 1.3.dp.toPx() else 0.9.dp.toPx(),
+                        center = Offset(x, centerY),
+                    )
+                }
             }
         }
 
-        if (abs(evStops) >= 0.05f) {
-            val needleFraction = ((evStops / 3f) * 0.5f + 0.5f).coerceIn(0f, 1f)
-            val needleX = needleFraction * size.width
-            drawLine(
-                color = FrmlnColors.TextPrimary,
-                start = Offset(needleX, 1.dp.toPx()),
-                end = Offset(needleX, size.height - 1.dp.toPx()),
-                strokeWidth = 1.5.dp.toPx(),
-            )
-        }
+        // Fixed center accent needle
+        drawLine(
+            color = accent,
+            start = Offset(centerX, 0f),
+            end = Offset(centerX, size.height),
+            strokeWidth = 1.6.dp.toPx(),
+        )
     }
 }
 
@@ -347,7 +374,7 @@ private fun GridCellBox(
     Box(
         modifier =
             modifier
-                .background(FrmlnColors.DeepBlack)
+                .background(spec.bgColor)
                 .padding(horizontal = 7.dp, vertical = 6.dp)
                 .semantics { contentDescription = spec.description },
     ) {

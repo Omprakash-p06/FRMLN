@@ -105,4 +105,25 @@ class CameraUiStateTest {
         assertEquals(VolumeUpFunction.MODE, configured.volumeUpFunction)
         assertEquals(UiAccentTheme.LIME, configured.accentTheme)
     }
+
+    @Test
+    fun autoModeLocksSpeedIsoAndFocusWhileManualUnlocksThem() {
+        val auto = CameraUiState(mode = CameraMode.P)
+        assertFalse(auto.isSpeedEditable)
+        assertFalse(auto.isIsoEditable)
+        assertFalse(auto.isFocusEditable)
+        assertTrue(auto.isEvEditable)
+
+        val shutterPriority = CameraUiState(mode = CameraMode.S)
+        assertTrue(shutterPriority.isSpeedEditable)
+        assertFalse(shutterPriority.isIsoEditable)
+        assertTrue(shutterPriority.isFocusEditable)
+        assertTrue(shutterPriority.isEvEditable)
+
+        val manual = CameraUiState(mode = CameraMode.M)
+        assertTrue(manual.isSpeedEditable)
+        assertTrue(manual.isIsoEditable)
+        assertTrue(manual.isFocusEditable)
+        assertFalse(manual.isEvEditable)
+    }
 }

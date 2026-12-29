@@ -45,4 +45,14 @@ object HapticFeedbackController {
             }
         view.performHapticFeedback(flag)
     }
+
+    fun lockedReject(view: View) {
+        val flag =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                HapticFeedbackConstants.REJECT
+            } else {
+                HapticFeedbackConstants.LONG_PRESS
+            }
+        view.performHapticFeedback(flag)
+    }
 }

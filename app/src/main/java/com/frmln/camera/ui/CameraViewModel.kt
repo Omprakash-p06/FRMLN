@@ -95,7 +95,24 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val io = CoroutineScope(Dispatchers.IO)
 
     fun clearNotice() {
-        _uiState.update { if (it.notice.endsWith("saved")) it.copy(notice = "") else it }
+        _uiState.update { state ->
+            val transient = state.notice.endsWith("saved") || state.notice.startsWith("Switch MODE")
+            if (transient) state.copy(notice = "") else state
+        }
+    }
+
+    fun signalModeLocked(control: String) {
+        val hint =
+            when {
+                control == "ISO" && _uiState.value.mode == CameraMode.S -> "Switch MODE to M for ISO"
+                else -> "Switch MODE from AUTO to adjust $control"
+            }
+        _uiState.update {
+            it.copy(
+                modeHintPulseId = it.modeHintPulseId + 1,
+                notice = hint,
+            )
+        }
     }
 
     fun previewDimensions(): Pair<Int, Int>? = controller?.currentPreviewSize()
@@ -249,20 +266,32 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun cycleMode() {
         if (_uiState.value.capabilities?.supportsManualSensor == true) {
-            controls(CameraUiReducer.cycleMode(_uiState.value))
+            val current = _uiState.value
+            val next = CameraUiReducer.cycleMode(current)
+            val cleaned =
+                if (next.mode == CameraMode.P) {
+                    next.copy(focus = -1f, focusDisplay = "AUTO")
+                } else {
+                    next
+                }
+            controls(cleaned)
             audioEngine.play(MechanicalCue.MODULE_CLICK)
         }
     }
 
     fun toggleFocusMode() {
         val state = _uiState.value
+        if (!state.isFocusEditable) {
+            signalModeLocked("FOCUS")
+            return
+        }
         val limit = state.capabilities?.minFocusDistanceDiopters?.takeIf { it > 0f } ?: return
         val next =
             if (state.focus < 0f) {
                 val mid = (limit * MANUAL_FOCUS_SEED_FRACTION).coerceIn(MIN_FOCUS_SEED_DIOPTERS, limit)
                 state.copy(
                     focus = mid,
-                    focusDisplay = String.format(java.util.Locale.US, "%.1fM", 1f / mid),
+                    focusDisplay = formatFocusMeters(mid),
                 )
             } else {
                 state.copy(focus = -1f, focusDisplay = "AUTO")

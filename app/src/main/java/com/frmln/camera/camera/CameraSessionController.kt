@@ -249,11 +249,18 @@ internal class CameraSessionController(
         runCatching { session?.setRepeatingRequest(request().build(), feedback, handler) }.onFailure { retry(it) }
     }
 
-    fun update(value: CameraUiState) {
-        handler.post {
-            state = value
+    @Volatile private var pendingUpdate: CameraUiState? = null
+    private val applyPendingUpdate =
+        Runnable {
+            val latest = pendingUpdate ?: return@Runnable
+            state = latest
             if (session != null && shot == null) repeatPreview()
         }
+
+    fun update(value: CameraUiState) {
+        pendingUpdate = value
+        handler.removeCallbacks(applyPendingUpdate)
+        handler.post(applyPendingUpdate)
     }
 
     fun focus(

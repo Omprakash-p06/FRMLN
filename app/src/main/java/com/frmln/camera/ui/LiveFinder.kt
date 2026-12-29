@@ -198,8 +198,8 @@ private fun LiveFinderEffects(
         }
     }
     LaunchedEffect(notice) {
-        if (notice.endsWith("saved")) {
-            delay(1600)
+        if (notice.endsWith("saved") || notice.startsWith("Switch MODE")) {
+            delay(1500)
             vm.clearNotice()
         }
     }
