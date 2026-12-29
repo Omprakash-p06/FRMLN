@@ -125,6 +125,7 @@ dependencies {
     implementation(libs.androidx.exifinterface)
     implementation(libs.androidx.webgpu)
     implementation(libs.c2pa.android)
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.81")
     implementation(libs.kotlinx.coroutines.android)
 
     debugImplementation(libs.androidx.compose.ui.tooling)

@@ -171,7 +171,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             ) { message, saved, busy ->
                 android.util.Log.i("FRMLN", message)
                 _uiState.update {
-                    it.copy(notice = message, busy = busy, rollCount = it.rollCount + if (saved) 1 else 0)
+                    it.copy(
+                        c2paStatus = store.status, notice = message, busy = busy,
+                        rollCount = it.rollCount + if (saved) 1 else 0,
+                    )
                 }
             }.also { it.start(texture) }
     }

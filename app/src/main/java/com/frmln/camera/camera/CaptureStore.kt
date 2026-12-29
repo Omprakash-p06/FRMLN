@@ -21,6 +21,19 @@ import java.util.Date
 import java.util.Locale
 
 internal class CaptureStore(private val context: Context, private val gpu: CoroutineDispatcher) {
+    @Volatile var status = com.frmln.camera.ui.C2paBadgeStatus.UNSIGNED
+
+    private fun sign(
+        file: File,
+        state: CameraUiState,
+    ) {
+        status =
+            runCatching { PhotoCredentials.sign(file, state) }.onFailure {
+                android.util.Log.w("FRMLN", "Signing failed for " + file.extension, it)
+            }.getOrDefault(com.frmln.camera.ui.C2paBadgeStatus.UNSIGNED)
+        android.util.Log.i("FRMLN", file.extension + " " + status.label)
+    }
+
     private val writer = Mutex()
 
     private fun publish(
@@ -141,6 +154,7 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
                 android.util.Log.w("FRMLN", "No crop hint at $original bytes", it)
             }
             onProgress(if (engine == null) 0.65f else 0.22f)
+            sign(dng, state)
             publish(dng, "$name.dng", "image/x-adobe-dng")
             if (engine == null) {
                 onProgress(1f)
@@ -163,6 +177,7 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
                 }
                 onProgress(0.90f)
                 metadata(jpg, r, orientation, state)
+                sign(jpg, state)
                 publish(jpg, "$name.jpg", "image/jpeg")
                 onProgress(1f)
                 "${state.look.label} · DNG + JPG saved"
