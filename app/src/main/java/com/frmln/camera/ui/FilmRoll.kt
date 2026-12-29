@@ -9,6 +9,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore.Images.Media
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -40,6 +42,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -73,7 +77,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.exifinterface.media.ExifInterface
 import com.frmln.camera.audio.MechanicalCue
+import com.frmln.camera.camera.CombineProgress
+import com.frmln.camera.camera.CombineResult
 import com.frmln.camera.camera.PhotoCredentials
+import com.frmln.camera.camera.RawJpgCombiner
 import com.frmln.camera.ui.theme.FrmlnColors
 import com.frmln.camera.ui.theme.FrmlnDimens
 import com.frmln.camera.ui.theme.FrmlnTextStyles
@@ -93,6 +100,12 @@ private const val FULL_RES_EDGE = 0
 private val LOOK_NAMES = LookId.entries.map { it.name }.toSet()
 private val signatureCache = ConcurrentHashMap<String, String>()
 private val exifCache = ConcurrentHashMap<String, String>()
+
+private enum class RollViewMode {
+    JPG,
+    RAW,
+    MERGE,
+}
 
 private data class Frame(
     val stem: String,
@@ -309,6 +322,51 @@ private fun RollEmptyState(modifier: Modifier = Modifier) {
     }
 }
 
+private data class CombineUiState(
+    val result: CombineResult?,
+    val progress: CombineProgress?,
+    val error: String,
+    val onReady: (CombineResult) -> Unit,
+    val onRetry: () -> Unit,
+)
+
+@Composable
+private fun rememberCombineUiState(
+    frame: Frame,
+    viewMode: RollViewMode,
+): CombineUiState {
+    val context = LocalContext.current
+    var result by remember(frame.stem) { mutableStateOf(RawJpgCombiner.cached(context, frame.stem)) }
+    var progress by remember(frame.stem) { mutableStateOf<CombineProgress?>(null) }
+    var error by remember(frame.stem) { mutableStateOf("") }
+    var trigger by remember(frame.stem) { mutableIntStateOf(0) }
+
+    LaunchedEffect(frame.stem, viewMode, trigger) {
+        if (viewMode == RollViewMode.MERGE && result == null && frame.hasBoth) {
+            error = ""
+            progress = CombineProgress(0.04f, "VERIFYING C2PA SIGNATURES")
+            val jpg = frame.jpg ?: return@LaunchedEffect
+            val dng = frame.dng ?: return@LaunchedEffect
+            runCatching {
+                RawJpgCombiner.combine(context, frame.stem, jpg, dng) { p -> progress = p }
+            }.onSuccess { combined ->
+                result = combined
+                progress = null
+            }.onFailure { err ->
+                error = err.message ?: "Could not combine JPG and RAW"
+                progress = null
+            }
+        }
+    }
+    return CombineUiState(
+        result = result,
+        progress = progress,
+        error = error,
+        onReady = { result = it },
+        onRetry = { trigger++ },
+    )
+}
+
 @Composable
 private fun RollDetailView(
     photos: List<Frame>,
@@ -322,7 +380,10 @@ private fun RollDetailView(
     val startIndex = remember(initialFrame.stem, photos.size) { photos.indexOf(initialFrame).coerceAtLeast(0) }
     val pager = rememberPagerState(initialPage = startIndex) { photos.size }
     val frame = photos[pager.currentPage.coerceAtMost(photos.lastIndex)]
-    var inspectRaw by remember(frame.stem) { mutableStateOf(frame.jpg == null) }
+    var viewMode by remember(frame.stem) {
+        mutableStateOf(if (frame.jpg != null) RollViewMode.JPG else RollViewMode.RAW)
+    }
+    val combine = rememberCombineUiState(frame = frame, viewMode = viewMode)
     var showShare by remember(frame.stem) { mutableStateOf(false) }
     var showDelete by remember(frame.stem) { mutableStateOf(false) }
 
@@ -339,16 +400,24 @@ private fun RollDetailView(
             signatureCache[sigKey] = value
         }
     }
+    val displayedSig =
+        if (viewMode == RollViewMode.MERGE) combine.result?.signerBadge ?: sigStatus else sigStatus
+    val sourceTag =
+        when (viewMode) {
+            RollViewMode.JPG -> "GRADED JPG"
+            RollViewMode.RAW -> "16-BIT DNG"
+            RollViewMode.MERGE -> if (combine.result != null) "COMBINED JPG+RAW" else "COMBINING..."
+        }
 
     Column(modifier = Modifier.fillMaxSize()) {
         DetailTopBar(
             index = pager.currentPage + 1,
             total = photos.size,
             hasBoth = frame.hasBoth,
-            inspectRaw = inspectRaw,
-            sigStatus = sigStatus,
+            viewMode = viewMode,
+            sigStatus = displayedSig,
             accent = accent,
-            onToggleSource = { if (frame.hasBoth) inspectRaw = !inspectRaw },
+            onSelectMode = { mode -> if (frame.hasBoth) viewMode = mode },
             onBack = onBack,
         )
         HorizontalHairline()
@@ -357,20 +426,21 @@ private fun RollDetailView(
             beyondViewportPageCount = 1,
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) { index ->
-            val pageFrame = photos[index]
-            val useRaw = if (index == pager.currentPage) inspectRaw else (pageFrame.jpg == null)
-            val uri = if (useRaw) pageFrame.dng ?: pageFrame.primaryUri else pageFrame.primaryUri
-            Photo(
-                uri = uri,
-                edge = DETAIL_PREVIEW_EDGE,
-                allowFullResZoom = true,
-                modifier = Modifier.fillMaxSize(),
+            RollDetailPage(
+                pageFrame = photos[index],
+                isCurrent = index == pager.currentPage,
+                viewMode = viewMode,
+                combineResult = combine.result,
+                combineProgress = combine.progress,
+                combineError = combine.error,
+                accent = accent,
+                onRetry = combine.onRetry,
             )
         }
         HorizontalHairline()
         DetailBottomBar(
             exifLine = exifLine.ifEmpty { frame.format },
-            sourceTag = if (inspectRaw) "16-BIT DNG" else "GRADED JPG",
+            sourceTag = sourceTag,
             accent = accent,
             onShare = { showShare = true },
             onDelete = { showDelete = true },
@@ -378,7 +448,13 @@ private fun RollDetailView(
     }
 
     if (showShare) {
-        ShareSheetDialog(frame = frame, accent = accent, onDismiss = { showShare = false })
+        ShareSheetDialog(
+            frame = frame,
+            cachedCombined = combine.result,
+            accent = accent,
+            onCombinedReady = combine.onReady,
+            onDismiss = { showShare = false },
+        )
     }
     if (showDelete) {
         DeleteConfirmDialog(
@@ -394,19 +470,159 @@ private fun RollDetailView(
 
 @Composable
 @Suppress("LongParameterList")
+private fun RollDetailPage(
+    pageFrame: Frame,
+    isCurrent: Boolean,
+    viewMode: RollViewMode,
+    combineResult: CombineResult?,
+    combineProgress: CombineProgress?,
+    combineError: String,
+    accent: Color,
+    onRetry: () -> Unit,
+) {
+    val activeMode =
+        when {
+            isCurrent -> viewMode
+            pageFrame.jpg != null -> RollViewMode.JPG
+            else -> RollViewMode.RAW
+        }
+    if (isCurrent && activeMode == RollViewMode.MERGE) {
+        val merged = combineResult
+        if (merged != null) {
+            Photo(
+                uri = merged.uri,
+                edge = DETAIL_PREVIEW_EDGE,
+                allowFullResZoom = true,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Photo(
+                    uri = pageFrame.primaryUri,
+                    edge = DETAIL_PREVIEW_EDGE,
+                    allowFullResZoom = false,
+                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 0.30f },
+                )
+                CombineProgressOverlay(
+                    progress = combineProgress,
+                    error = combineError,
+                    accent = accent,
+                    onRetry = onRetry,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
+        }
+    } else {
+        val uri =
+            if (activeMode == RollViewMode.RAW) {
+                pageFrame.dng ?: pageFrame.primaryUri
+            } else {
+                pageFrame.primaryUri
+            }
+        Photo(
+            uri = uri,
+            edge = DETAIL_PREVIEW_EDGE,
+            allowFullResZoom = true,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+@Composable
+private fun CombineProgressOverlay(
+    progress: CombineProgress?,
+    error: String,
+    accent: Color,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    val targetFraction = (progress?.fraction ?: 0f).coerceIn(0f, 1f)
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 28.dp)
+                .clip(shape)
+                .background(FrmlnColors.DeepBlack.copy(alpha = 0.92f))
+                .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, shape)
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "COMBINING JPG + 16-BIT RAW",
+                style = FrmlnTextStyles.MicroLabel.copy(color = accent, fontSize = 10.sp),
+            )
+            if (error.isEmpty()) {
+                Text(
+                    text = "${(targetFraction * 100f).roundToInt()}%",
+                    style =
+                        FrmlnTextStyles.Telemetry.copy(
+                            fontFeatureSettings = TABULAR_NUMERALS,
+                            color = FrmlnColors.TextPrimary,
+                        ),
+                )
+            }
+        }
+        CombineProgressBar(fraction = targetFraction, accent = accent)
+        Text(
+            text = error.ifEmpty { progress?.stage ?: "PREPARING PAIR..." },
+            style =
+                FrmlnTextStyles.Telemetry.copy(
+                    color = if (error.isNotEmpty()) FrmlnColors.ErrorRed else FrmlnColors.TextSecondary,
+                ),
+        )
+        if (error.isNotEmpty()) {
+            Text(
+                text = "RETRY MERGE",
+                style = FrmlnTextStyles.PillLabel.copy(color = accent),
+                modifier = Modifier.clickable(onClick = onRetry).padding(top = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CombineProgressBar(
+    fraction: Float,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    val animated =
+        animateFloatAsState(
+            targetValue = fraction.coerceIn(0f, 1f),
+            animationSpec = tween(160),
+            label = "merge",
+        )
+    Canvas(modifier = modifier.fillMaxWidth().height(4.dp)) {
+        drawRect(color = FrmlnColors.GridLine, size = size)
+        drawRect(
+            color = accent,
+            size = Size(width = size.width * animated.value, height = size.height),
+        )
+    }
+}
+
+@Composable
+@Suppress("LongParameterList")
 private fun DetailTopBar(
     index: Int,
     total: Int,
     hasBoth: Boolean,
-    inspectRaw: Boolean,
+    viewMode: RollViewMode,
     sigStatus: String,
     accent: Color,
-    onToggleSource: () -> Unit,
+    onSelectMode: (RollViewMode) -> Unit,
     onBack: () -> Unit,
 ) {
     val sigColor =
         when {
-            sigStatus.contains("SIGNED") -> FrmlnColors.AccentSignal
+            sigStatus.contains("SIGNED") || sigStatus.contains("VERIFIED") -> FrmlnColors.AccentSignal
             sigStatus == "CHECKING" -> FrmlnColors.TextSecondary
             else -> FrmlnColors.AccentAmber
         }
@@ -415,7 +631,7 @@ private fun DetailTopBar(
             Modifier
                 .fillMaxWidth()
                 .background(FrmlnColors.DeepBlack)
-                .padding(start = 6.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
+                .padding(start = 6.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -439,17 +655,32 @@ private fun DetailTopBar(
                     ),
             )
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (hasBoth) {
                 Row(
                     modifier =
                         Modifier
                             .clip(RoundedCornerShape(4.dp))
-                            .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, RoundedCornerShape(4.dp))
-                            .clickable(onClick = onToggleSource),
+                            .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, RoundedCornerShape(4.dp)),
                 ) {
-                    SourcePillSegment(label = "JPG", selected = !inspectRaw, accent = accent)
-                    SourcePillSegment(label = "RAW", selected = inspectRaw, accent = accent)
+                    SourcePillSegment(
+                        label = "JPG",
+                        selected = viewMode == RollViewMode.JPG,
+                        accent = accent,
+                        onClick = { onSelectMode(RollViewMode.JPG) },
+                    )
+                    SourcePillSegment(
+                        label = "RAW",
+                        selected = viewMode == RollViewMode.RAW,
+                        accent = accent,
+                        onClick = { onSelectMode(RollViewMode.RAW) },
+                    )
+                    SourcePillSegment(
+                        label = "MERGE",
+                        selected = viewMode == RollViewMode.MERGE,
+                        accent = accent,
+                        onClick = { onSelectMode(RollViewMode.MERGE) },
+                    )
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -468,6 +699,7 @@ private fun SourcePillSegment(
     label: String,
     selected: Boolean,
     accent: Color,
+    onClick: () -> Unit,
 ) {
     Text(
         text = label,
@@ -479,7 +711,8 @@ private fun SourcePillSegment(
         modifier =
             Modifier
                 .background(if (selected) accent else FrmlnColors.DeepBlack)
-                .padding(horizontal = 8.dp, vertical = 5.dp),
+                .clickable(onClick = onClick)
+                .padding(horizontal = 7.dp, vertical = 5.dp),
     )
 }
 
@@ -552,12 +785,15 @@ private fun DetailBottomBar(
 @Composable
 private fun ShareSheetDialog(
     frame: Frame,
+    cachedCombined: CombineResult?,
     accent: Color,
+    onCombinedReady: (CombineResult) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var preparing by remember { mutableStateOf(false) }
+    var mergeProgress by remember { mutableStateOf<CombineProgress?>(null) }
     var error by remember { mutableStateOf("") }
     val shape = RoundedCornerShape(10.dp)
 
@@ -588,6 +824,18 @@ private fun ShareSheetDialog(
                     text = "CLOSE",
                     style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextPrimary),
                     modifier = Modifier.clickable(onClick = onDismiss).padding(4.dp),
+                )
+            }
+            if (frame.hasBoth) {
+                CombineShareSection(
+                    frame = frame,
+                    cachedCombined = cachedCombined,
+                    mergeProgress = mergeProgress,
+                    accent = accent,
+                    onProgress = { mergeProgress = it },
+                    onReady = onCombinedReady,
+                    onError = { error = it },
+                    onSend = { send(listOf(it)) },
                 )
             }
             frame.jpg?.let { uri ->
@@ -621,6 +869,62 @@ private fun ShareSheetDialog(
                 text = error.ifEmpty { "Tip: Send as Document in WhatsApp/Telegram to preserve full quality & C2PA." },
                 style = FrmlnTextStyles.Telemetry.copy(color = FrmlnColors.TextSecondary),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+        }
+    }
+}
+
+@Composable
+@Suppress("LongParameterList")
+private fun CombineShareSection(
+    frame: Frame,
+    cachedCombined: CombineResult?,
+    mergeProgress: CombineProgress?,
+    accent: Color,
+    onProgress: (CombineProgress?) -> Unit,
+    onReady: (CombineResult) -> Unit,
+    onError: (String) -> Unit,
+    onSend: (Uri) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val label =
+        when {
+            mergeProgress != null -> "Combining JPG + RAW..."
+            cachedCombined != null -> "Combined JPG + RAW master (Ready)"
+            else -> "Combine JPG + RAW (Enhanced)"
+        }
+    Choice(label = label, trailing = "MERGE", accent = accent) {
+        if (cachedCombined != null) {
+            onSend(cachedCombined.uri)
+        } else if (mergeProgress == null) {
+            val jpg = frame.jpg ?: return@Choice
+            val dng = frame.dng ?: return@Choice
+            scope.launch {
+                onError("")
+                onProgress(CombineProgress(0.05f, "VERIFYING C2PA SIGNATURES"))
+                runCatching {
+                    RawJpgCombiner.combine(context, frame.stem, jpg, dng) { p -> onProgress(p) }
+                }.onSuccess { result ->
+                    onReady(result)
+                    onProgress(null)
+                    onSend(result.uri)
+                }.onFailure {
+                    onError("Could not combine JPG and RAW")
+                    onProgress(null)
+                }
+            }
+        }
+    }
+    mergeProgress?.let { progress ->
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            CombineProgressBar(fraction = progress.fraction, accent = accent)
+            Text(
+                text = "${progress.stage}  ·  ${(progress.fraction * 100f).roundToInt()}%",
+                style = FrmlnTextStyles.MicroLabel.copy(fontSize = 9.sp, color = accent),
             )
         }
     }
