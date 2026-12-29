@@ -256,6 +256,7 @@ private fun PanelBody(
 ) {
     when (state.panel) {
         "LUT" -> LutMenu(vm, state, accent)
+        "INTERVAL" -> IntervalPanelContent(state, vm, accent)
         "TOOLS" -> ToolsPanelContent(state, vm, accent)
         "PRESET" ->
             Recipe.entries
@@ -309,6 +310,24 @@ private fun ToolsPanelContent(
         selected = state.cube != null && state.mix > 0,
         accent = accent,
     ) { vm.panel("LUT") }
+    Choice(
+        label = "AEB Bracketing (-1 / 0 / +1 EV)",
+        trailing = if (state.aebEnabled) "ON" else "OFF",
+        selected = state.aebEnabled,
+        accent = accent,
+    ) { vm.toggleAeb() }
+    val intervalTrailing =
+        if (state.intervalRunning) {
+            state.intervalStatusLabel
+        } else {
+            "${state.intervalSeconds}s × ${state.intervalShots}"
+        }
+    Choice(
+        label = "Intervalometer",
+        trailing = intervalTrailing,
+        selected = state.intervalRunning,
+        accent = accent,
+    ) { vm.panel("INTERVAL") }
     Tool.entries
         .filter {
             it !in state.deck &&
@@ -326,6 +345,42 @@ private fun ToolsPanelContent(
         }
     Choice(label = "Reset default rail", accent = accent) {
         vm.applyTools(state.copy(deck = listOf(Tool.WB, Tool.GRID)))
+    }
+}
+
+@Composable
+private fun IntervalPanelContent(
+    state: CameraUiState,
+    vm: CameraViewModel,
+    accent: Color,
+) {
+    val intervals = listOf(2, 5, 10, 30)
+    val shotCounts = listOf(5, 10, 25, 50)
+    val toggleLabel =
+        if (state.intervalRunning) {
+            "Stop intervalometer (${state.intervalStatusLabel})"
+        } else {
+            "Start intervalometer"
+        }
+    Choice(
+        label = toggleLabel,
+        trailing = if (state.intervalRunning) "STOP" else "START",
+        selected = state.intervalRunning,
+        accent = accent,
+    ) { vm.startIntervalometer() }
+    intervals.forEach { sec ->
+        Choice(
+            label = "Interval: ${sec}s",
+            selected = state.intervalSeconds == sec,
+            accent = accent,
+        ) { vm.configureIntervalometer(sec, state.intervalShots) }
+    }
+    shotCounts.forEach { total ->
+        Choice(
+            label = "Shots: $total",
+            selected = state.intervalShots == total,
+            accent = accent,
+        ) { vm.configureIntervalometer(state.intervalSeconds, total) }
     }
 }
 

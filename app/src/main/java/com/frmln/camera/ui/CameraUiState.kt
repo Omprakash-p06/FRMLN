@@ -161,6 +161,12 @@ data class CameraUiState(
     val panel: String = "",
     val wb: Int = 1,
     val gridEnabled: Boolean = false,
+    val aebEnabled: Boolean = false,
+    val aebStatusLabel: String = "",
+    val intervalSeconds: Int = 5,
+    val intervalShots: Int = 10,
+    val intervalRunning: Boolean = false,
+    val intervalStatusLabel: String = "",
     val rollCount: Int = 0,
     val lastShutterTriggerCount: Int = 0,
 ) {

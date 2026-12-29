@@ -26,9 +26,10 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
     private fun sign(
         file: File,
         state: CameraUiState,
+        aebOffset: Int? = null,
     ) {
         status =
-            runCatching { PhotoCredentials.sign(file, state) }.onFailure {
+            runCatching { PhotoCredentials.sign(file, state, aebOffset) }.onFailure {
                 android.util.Log.w("FRMLN", "Signing failed for " + file.extension, it)
             }.getOrDefault(com.frmln.camera.ui.C2paBadgeStatus.UNSIGNED)
         android.util.Log.i("FRMLN", file.extension + " " + status.label)
@@ -103,6 +104,8 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         val orientation: Int,
         val dimensions: Pair<Int, Int>,
         val engine: BandedDevelopEngine?,
+        val baseTimestamp: String? = null,
+        val aebOffset: Int? = null,
     )
 
     private fun writeDng(
@@ -142,8 +145,9 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         val engine = shot.engine
         val (width, height) = dimensions
         val ratio = state.ratio
-        val stamp = SimpleDateFormat("yyMMdd_HHmmss_SSS", Locale.US).format(Date())
-        val name = "FRMLN_${stamp}_${state.look.label}"
+        val stamp = shot.baseTimestamp ?: SimpleDateFormat("yyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val aebSuffix = shot.aebOffset?.let(MultiFrameController::suffixForOffset).orEmpty()
+        val name = "FRMLN_${stamp}_${state.look.label}$aebSuffix"
         val dng = File(context.cacheDir, "$name.dng")
         val jpg = File(context.cacheDir, "$name.jpg")
         try {
@@ -154,7 +158,7 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
                 android.util.Log.w("FRMLN", "No crop hint at $original bytes", it)
             }
             onProgress(if (engine == null) 0.65f else 0.22f)
-            sign(dng, state)
+            sign(dng, state, shot.aebOffset)
             publish(dng, "$name.dng", "image/x-adobe-dng")
             if (engine == null) {
                 onProgress(1f)
@@ -177,7 +181,7 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
                 }
                 onProgress(0.90f)
                 metadata(jpg, r, orientation, state)
-                sign(jpg, state)
+                sign(jpg, state, shot.aebOffset)
                 publish(jpg, "$name.jpg", "image/jpeg")
                 onProgress(1f)
                 "${state.look.label} · DNG + JPG saved"

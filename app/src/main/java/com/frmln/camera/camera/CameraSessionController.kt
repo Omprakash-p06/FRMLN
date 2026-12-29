@@ -341,13 +341,15 @@ internal class CameraSessionController(
     fun shoot(
         value: CameraUiState,
         engine: com.frmln.camera.gpu.BandedDevelopEngine?,
+        baseTimestamp: String? = null,
+        aebOffset: Int? = null,
     ) {
         val rotation = (degrees + caps.sensorOrientationDeg) % 360
         val tag = listOf(1, 6, 3, 8)[rotation / 90]
         val pressed = android.os.SystemClock.elapsedRealtime()
         handler.post {
             val backend = engine.takeIf { !value.isRawOnly && value.gpuState is GpuState.Ready }
-            val pending = CaptureStore.Shot(value, c, tag, dimensions, backend)
+            val pending = CaptureStore.Shot(value, c, tag, dimensions, backend, baseTimestamp, aebOffset)
             when {
                 session == null -> notify("Camera unavailable", false, false)
                 shot == null && writing < 2 -> {

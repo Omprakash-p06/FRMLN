@@ -138,6 +138,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         )
     private var controller: CameraSessionController? = null
     private var activeTexture: SurfaceTexture? = null
+    private val multiFrame =
+        com.frmln.camera.camera.MultiFrameOrchestrator(
+            scope = viewModelScope,
+            currentState = { _uiState.value },
+            updateState = { block -> _uiState.update(block) },
+            applyCameraState = { s -> controller?.update(s) },
+            fireCapture = ::fireSingleCapture,
+        )
     private val store = CaptureStore(application, webGpuDispatcher.dispatcher)
     private val io = CoroutineScope(Dispatchers.IO)
 
@@ -217,6 +225,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun detach(keepTexture: Boolean = false) {
+        multiFrame.cancelAll()
         if (!keepTexture) activeTexture = null
         location.refresh(false)
         controller?.close()
@@ -553,20 +562,66 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun toggleAeb() {
+        val next = !_uiState.value.aebEnabled
+        if (next) multiFrame.stopIntervalometer()
+        _uiState.update {
+            it.copy(
+                aebEnabled = next,
+                notice = if (next) "AEB -1 / 0 / +1 EV ON" else "AEB OFF",
+                panel = "",
+            )
+        }
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+    }
+
+    fun configureIntervalometer(
+        intervalSeconds: Int,
+        totalShots: Int,
+    ) {
+        val clean =
+            com.frmln.camera.camera.IntervalometerController.Config(intervalSeconds, totalShots).clamped()
+        _uiState.update {
+            it.copy(intervalSeconds = clean.intervalSeconds, intervalShots = clean.totalShots)
+        }
+    }
+
+    fun startIntervalometer() {
+        val s = _uiState.value
+        multiFrame.startOrStopIntervalometer(s.intervalSeconds, s.intervalShots)
+        audioEngine.play(MechanicalCue.MODULE_CLICK)
+    }
+
     fun onShutterPressed() {
+        when {
+            _uiState.value.intervalRunning -> {
+                multiFrame.stopIntervalometer()
+                _uiState.update { it.copy(notice = "Interval stopped") }
+            }
+            _uiState.value.aebEnabled -> multiFrame.runAebBracket()
+            else -> fireSingleCapture()
+        }
+    }
+
+    private fun fireSingleCapture(
+        overrideState: CameraUiState? = null,
+        baseTimestamp: String? = null,
+        aebOffset: Int? = null,
+    ) {
         val camera = controller ?: return
-        val state = _uiState.value
+        val state = overrideState ?: _uiState.value
         if (state.isShutterEnabled) {
             audioEngine.play(MechanicalCue.SHUTTER)
-            _uiState.value =
-                state.copy(
+            _uiState.update {
+                it.copy(
                     busy = true,
-                    notice = "Capturing",
+                    notice = aebOffset?.let { off -> "AEB ${if (off > 0) "+$off" else "$off"} EV" } ?: "Capturing",
                     captureProgress = 0.15f,
                     processingProgress = 0f,
-                    capturePulseId = state.capturePulseId + 1,
+                    capturePulseId = it.capturePulseId + 1,
                 )
-            camera.shoot(state.copy(gps = location.fresh()), engine)
+            }
+            camera.shoot(state.copy(gps = location.fresh()), engine, baseTimestamp, aebOffset)
             location.refresh(state.geo)
         }
     }
