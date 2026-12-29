@@ -38,7 +38,7 @@ internal class CameraSessionController(
     private val initial: CameraUiState,
     private val store: CaptureStore,
     private val scope: CoroutineScope,
-    private val notify: (String, Boolean) -> Unit,
+    private val notify: (String, Boolean, Boolean) -> Unit,
 ) : AutoCloseable {
     private val thread = HandlerThread("frmln-camera").apply { start() }
     private val handler = Handler(thread.looper)
@@ -52,7 +52,8 @@ internal class CameraSessionController(
     private var session: CameraCaptureSession? = null
     private var reader: ImageReader? = null
     private lateinit var preview: Surface
-    private var closed = false
+
+    @Volatile private var closed = false
     private var attempts = 0
     private var degrees = 0
     private val orientation =
@@ -73,6 +74,8 @@ internal class CameraSessionController(
     private var iso = 100
 
     @Volatile var reading: Pair<Long, Int>? = null
+    private var started = 0L
+    private var writing = 0
     private var triggerFrame = Long.MAX_VALUE
 
     fun start(texture: SurfaceTexture) {
@@ -152,7 +155,7 @@ internal class CameraSessionController(
         if (closed) return
         android.util.Log.w("FRMLN", "Session lost", error)
         release()
-        notify("Camera unavailable", false)
+        notify("Camera unavailable", false, false)
         if (attempts < 4) handler.postDelayed({ open() }, 1000L shl attempts++)
     }
 
@@ -272,11 +275,12 @@ internal class CameraSessionController(
         value: CameraUiState,
         engine: com.frmln.camera.gpu.BandedDevelopEngine?,
     ) {
+        started = android.os.SystemClock.elapsedRealtime()
         val rotation = (degrees + caps.sensorOrientationDeg) % 360
         val tag = listOf(1, 6, 3, 8)[rotation / 90]
         handler.post {
-            if (session == null || shot != null) {
-                notify("Camera busy", false)
+            if (session == null || shot != null || writing >= 2) {
+                notify("Camera busy", false, false)
                 return@post
             }
             val backend = engine.takeIf { !value.isRawOnly && value.gpuState is GpuState.Ready }
@@ -353,6 +357,10 @@ internal class CameraSessionController(
         }
         raw = null
         reset()
+        writing++
+        val handoff = android.os.SystemClock.elapsedRealtime() - started
+        android.util.Log.i("FRMLN", "handoff ms=$handoff")
+        notify("Saving", false, writing >= 2)
         scope.launch {
             val message =
                 runCatching { store.save(frame, metadata, pending) }.getOrElse {
@@ -360,7 +368,10 @@ internal class CameraSessionController(
                     "Save failed"
                 }
             frame.delete()
-            notify(message, message.startsWith("DNG"))
+            handler.post {
+                writing--
+                notify(message, message.startsWith("DNG"), shot != null)
+            }
         }
     }
 
@@ -384,7 +395,7 @@ internal class CameraSessionController(
     private fun fail(error: Throwable?) {
         android.util.Log.e("FRMLN", "Capture failed", error)
         reset()
-        notify("Capture failed", false)
+        notify("Capture failed", false, false)
     }
 
     private fun release() {
@@ -399,8 +410,8 @@ internal class CameraSessionController(
 
     override fun close() {
         orientation.disable()
+        closed = true
         handler.post {
-            closed = true
             release()
             if (::preview.isInitialized) preview.release()
             thread.quitSafely()

@@ -12,6 +12,8 @@ import androidx.exifinterface.media.ExifInterface
 import com.frmln.camera.gpu.BandedDevelopEngine
 import com.frmln.camera.ui.CameraUiState
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -19,6 +21,8 @@ import java.util.Date
 import java.util.Locale
 
 internal class CaptureStore(private val context: Context, private val gpu: CoroutineDispatcher) {
+    private val writer = Mutex()
+
     private fun publish(
         file: File,
         name: String,
@@ -96,6 +100,12 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
     }
 
     suspend fun save(
+        raw: File,
+        r: CaptureResult,
+        shot: Shot,
+    ): String = writer.withLock { writePair(raw, r, shot) }
+
+    private suspend fun writePair(
         raw: File,
         r: CaptureResult,
         shot: Shot,

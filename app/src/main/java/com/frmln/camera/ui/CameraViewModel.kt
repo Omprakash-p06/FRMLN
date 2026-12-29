@@ -75,10 +75,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         if (state.capabilities?.largestRawSize == null) return
         controller =
-            CameraSessionController(getApplication<Application>(), state, store, io) { message, saved ->
+            CameraSessionController(getApplication<Application>(), state, store, io) { message, saved, busy ->
                 android.util.Log.i("FRMLN", message)
                 _uiState.update {
-                    it.copy(notice = message, busy = false, rollCount = it.rollCount + if (saved) 1 else 0)
+                    it.copy(notice = message, busy = busy, rollCount = it.rollCount + if (saved) 1 else 0)
                 }
             }.also { it.start(texture) }
     }

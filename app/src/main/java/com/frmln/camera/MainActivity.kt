@@ -30,11 +30,18 @@ class MainActivity : ComponentActivity() {
     private val viewModel: CameraViewModel by viewModels()
     private val pressedKeys = HashSet<Int>()
 
+    private val permissions =
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
+            arrayOf(Manifest.permission.CAMERA, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            arrayOf(Manifest.permission.CAMERA)
+        }
     private val cameraPermissionLauncher =
         registerForActivityResult(
-            ActivityResultContracts.RequestPermission(),
-        ) { granted ->
-            val permanentlyDenied = !granted && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
+            ActivityResultContracts.RequestMultiplePermissions(),
+        ) { result ->
+            val granted = permissions.all { result[it] == true }
+            val permanentlyDenied = permissions.any { result[it] == false && !shouldShowRequestPermissionRationale(it) }
             viewModel.onPermissionResult(granted = granted, permanentlyDenied = permanentlyDenied)
             if (granted) {
                 runCapabilityProbe()
@@ -58,7 +65,7 @@ class MainActivity : ComponentActivity() {
                     actions =
                         HudActions(
                             vm = viewModel,
-                            onRequestPermission = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
+                            onRequestPermission = { cameraPermissionLauncher.launch(permissions) },
                             onOpenSettings = ::openAppSettings,
                             onDismissPermission = ::finish,
                             onCycleLook = viewModel::cycleLook,
@@ -146,15 +153,14 @@ class MainActivity : ComponentActivity() {
 
     private fun checkAndSyncCameraPermission(requestIfMissing: Boolean) {
         val granted =
-            ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.CAMERA,
-            ) == PackageManager.PERMISSION_GRANTED
+            permissions.all {
+                ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+            }
         if (granted) {
             viewModel.onPermissionResult(granted = true, permanentlyDenied = false)
             runCapabilityProbe()
         } else if (requestIfMissing) {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            cameraPermissionLauncher.launch(permissions)
         } else if (viewModel.uiState.value.permissionState !is PermissionState.Denied) {
             viewModel.onPermissionResult(granted = false, permanentlyDenied = false)
         }
