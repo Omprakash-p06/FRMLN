@@ -77,6 +77,18 @@ Living record of every automated simulation, real-DNG lab validation, static ana
   - **Aspect-Ratio Drag Curtain & Mechanical Audio:** Verified bottom horizontal drag bar smoothly resizing the full-bleed center-cropped viewfinder across `2:3 -> 3:4 -> 6:7 -> 1:1`, triggering original synthesized 48 kHz pitch-stepped `frmln_ratio_*.wav` cues + haptics, and pulling past `1:1` to reveal the hairline `SettingsCurtainSheet` (`COPYRIGHT`, `FORMAT`, `JPG GRADE`, `FRAMELINE GRID`, `VOLUME UP`, `UI COLOUR`) above the dimmed control deck.
   - **Animated FRMLN Logo Shutter:** Verified live capture progress sweeping the top-left corner bracket (`┌`) in active accent color during exposure/handoff and band-by-band processing progress sweeping the bottom-right corner bracket (`┘`) through DNG/WebGPU/JPEG save before settling cleanly back to idle.
 
+### 2.5 Phase 1 UX Hardening & Look Differentiation (`feat/phase-one-camera`, `203b3e1`)
+- **UI/UX Standards Codified:** Added normative `docs/UI_UX_STANDARDS.md` linked from `AGENTS.md`.
+- **Visual & Typographic Refinement:** Switched all HUD dials and labels to geometric tabular sans (`Inter` + `tnum`, eliminating slashed coding-mono zeros) and integrated a flush circular accent shutter disc with FRMLN's 3-primitive mark (`┌ ● ┘`) engraved in matte obsidian.
+- **Gesture Safety & Auto-Mode Locks (`Nothing A059`):**
+  - Verified bottom-edge upward Home/Recents swipe across the shutter produces zero accidental captures (`shutterTapGuard`: `22dp` bottom exclusion + `12dp` tap-slop).
+  - Removed horizontal viewfinder ratio swipe so Android system back-edge gestures never conflict.
+  - Verified tapping locked `SPEED`/`ISO`/`FOCUS` in `AUTO` keeps controls locked, fires `REJECT` haptic, pulses `MODE` in active accent, and displays `SWITCH MODE FROM AUTO TO ADJUST <CONTROL>`.
+  - Coalesced `CameraSessionController.update` onto a single pending repeating-request runnable for lag-free manual focus pulls and continuous 120 fps EV ruler scrolling.
+- **Look Separation & Filename Traceability:**
+  - Verified `FRMLN_261229_161412_617_NEUT.jpg` + `.dng` (`4080×2720`) with ASCII EXIF `ImageDescription` (`FRMLN | NEUT | 3:2`) and `Copyright` (`A059`).
+  - Verified distinct calibrated sRGB responses across `NEUT`, `CHRM` (lifted cool cyan-slate shadows/midtones, olive-teal greens, protected warm skin), and `MONO` (warm-weighted silver monochrome).
+
 ---
 
 ## 3. Open Hardware & Engineering Items to Track into Phase 1+

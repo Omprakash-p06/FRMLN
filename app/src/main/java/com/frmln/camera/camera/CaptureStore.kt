@@ -61,7 +61,7 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         exif.setAttribute(ExifInterface.TAG_SOFTWARE, "FRMLN")
         exif.setAttribute(
             ExifInterface.TAG_IMAGE_DESCRIPTION,
-            "FRMLN · ${state.look.label} · ${state.ratio.label}",
+            "FRMLN | ${state.look.label} | ${state.ratio.label}",
         )
         if (state.copyrightLabel.isNotBlank()) {
             exif.setAttribute(ExifInterface.TAG_COPYRIGHT, state.copyrightLabel)
