@@ -1,0 +1,18 @@
+# FRMLN Code Ownership — Critical Paths Require Explicit Owner Approval
+
+* @Omprakash-p06
+
+# Build, CI & Static Analysis
+/.github/ @Omprakash-p06
+/config/detekt/ @Omprakash-p06
+/scripts/git-hooks/ @Omprakash-p06
+/build.gradle.kts @Omprakash-p06
+/app/build.gradle.kts @Omprakash-p06
+/gradle/libs.versions.toml @Omprakash-p06
+
+# Shaders, WebGPU Compute, Camera2 Pipeline & C2PA Provenance
+/app/src/main/assets/shaders/ @Omprakash-p06
+/app/src/main/java/com/frmln/camera/gpu/ @Omprakash-p06
+/app/src/main/java/com/frmln/camera/camera/ @Omprakash-p06
+/app/src/main/java/com/frmln/camera/color/ @Omprakash-p06
+/app/src/main/java/com/frmln/camera/provenance/ @Omprakash-p06

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Block direct pushes to main — all changes must merge via Pull Request.
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [[ "$remote_ref" == "refs/heads/main" ]]; then
+    echo "ERROR: Direct push to 'main' is blocked by FRMLN PR governance."
+    echo "Push a feature branch and open a Pull Request with test results and screenshots."
+    exit 1
+  fi
+done
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+echo "Running pre-push quality gates (ktlintCheck detekt testDebugUnitTest)..."
+if [[ -f "./gradlew" ]]; then
+  ./gradlew ktlintCheck detekt testDebugUnitTest --no-daemon
+else
+  echo "ERROR: gradlew not found at $repo_root"
+  exit 1
+fi
