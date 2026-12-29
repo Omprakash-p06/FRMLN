@@ -1,4 +1,4 @@
-@file:Suppress("MagicNumber", "LongMethod")
+@file:Suppress("MagicNumber", "LongMethod", "TooManyFunctions")
 
 package com.frmln.camera.ui
 
@@ -10,18 +10,22 @@ import android.os.Build
 import android.provider.MediaStore.Images.Media
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -29,9 +33,9 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -41,13 +45,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -55,10 +62,24 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.exifinterface.media.ExifInterface
 import com.frmln.camera.audio.MechanicalCue
 import com.frmln.camera.camera.PhotoCredentials
+import com.frmln.camera.ui.theme.FrmlnColors
+import com.frmln.camera.ui.theme.FrmlnDimens
+import com.frmln.camera.ui.theme.FrmlnTextStyles
+import com.frmln.camera.ui.theme.SansFamily
+import com.frmln.camera.ui.theme.TABULAR_NUMERALS
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
+
+private const val GRID_THUMB_EDGE = 360
+private const val DETAIL_PREVIEW_EDGE = 1600
+
+private val LOOK_NAMES = LookId.entries.map { it.name }.toSet()
+private val signatureCache = ConcurrentHashMap<String, String>()
+private val exifCache = ConcurrentHashMap<String, String>()
 
 private data class Frame(val stem: String, val files: List<Uri>, val format: String)
 
@@ -75,7 +96,7 @@ private fun Context.frames(): List<Frame> {
     do {
         val last = key
         key = null
-        val page = if (last == null)where else "$where AND (date_added < ? OR (date_added = ? AND _id < ?))"
+        val page = if (last == null) where else "$where AND (date_added < ? OR (date_added = ? AND _id < ?))"
         val args = last?.let { arrayOf(it.first.toString(), it.first.toString(), it.second.toString()) }
         val cols = arrayOf("_id", "_display_name", "date_added")
         contentResolver.query(base, cols, page, args, "date_added DESC, _id DESC")?.use { cursor ->
@@ -89,9 +110,10 @@ private fun Context.frames(): List<Frame> {
 internal fun FilmRoll(
     vm: CameraViewModel,
     count: Int,
+    accent: Color = FrmlnColors.AccentOrange,
 ) {
     val context = LocalContext.current
-    var revision by remember { mutableStateOf(0) }
+    var revision by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf("") }
     val photos by produceState(emptyList<Frame>(), revision, count) {
         value =
@@ -102,36 +124,47 @@ internal fun FilmRoll(
                 }
     }
     var selected by remember { mutableStateOf<Frame?>(null) }
-    val close = { if (selected != null)selected = null else vm.panel() }
+    val close = { if (selected != null) selected = null else vm.panel() }
+
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().navigationBarsPadding().background(Color(0xff0d0e11))) {
-            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("FRMLN", color = Color(0xffff5a1f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                Text("  /  Roll   " + photos.size, Modifier.weight(1f), color = Color.White, fontSize = 19.sp)
-                TextButton(
-                    onClick = close,
-                ) { Text(if (selected == null)"Camera" else "All photos", color = Color.White) }
-            }
-            if (photos.isEmpty()) {
-                Text(
-                    "Your captures will appear here.",
-                    Modifier.padding(20.dp),
-                    color = Color.LightGray,
-                )
-            }
-            if (error.isNotBlank())Text(error, color = Color.Red)
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .background(FrmlnColors.DeepBlack)
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+        ) {
             if (selected == null) {
-                LazyVerticalGrid(columns = GridCells.Fixed(3)) {
-                    items(photos, key = { it.stem }) { frame ->
-                        RollTile(frame) { selected = frame }
+                RollGridHeader(count = photos.size, accent = accent, onClose = close)
+                HorizontalHairline()
+                if (error.isNotBlank()) {
+                    Text(
+                        text = error,
+                        style = FrmlnTextStyles.Telemetry.copy(color = FrmlnColors.ErrorRed),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+                if (photos.isEmpty()) {
+                    RollEmptyState(modifier = Modifier.weight(1f).fillMaxWidth())
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        contentPadding = PaddingValues(3.dp),
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    ) {
+                        items(photos, key = { it.stem }, contentType = { "roll_tile" }) { frame ->
+                            RollTile(frame = frame, accent = accent) { selected = frame }
+                        }
                     }
                 }
             } else if (photos.isNotEmpty()) {
-                val pager = rememberPagerState(photos.indexOf(selected).coerceAtLeast(0)) { photos.size }
-                val frame = photos[pager.currentPage.coerceAtMost(photos.lastIndex)]
-                val scope = rememberCoroutineScope()
-                Detail(frame) { target ->
-                    scope.launch {
+                RollDetailView(
+                    photos = photos,
+                    initialFrame = selected ?: photos.first(),
+                    accent = accent,
+                    onBack = { selected = null },
+                    onDelete = { target ->
                         error =
                             runCatching {
                                 withContext(Dispatchers.IO) {
@@ -142,112 +175,376 @@ internal fun FilmRoll(
                             }.exceptionOrNull()?.let { "Could not delete all files" }.orEmpty()
                         selected = null
                         revision++
-                    }
-                }
-                HorizontalPager(pager, Modifier.weight(1f)) { index ->
-                    Photo(photos[index].files.first(), 2048, Modifier.fillMaxSize())
-                }
+                    },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun Detail(
-    frame: Frame,
-    remove: (Frame) -> Unit,
+private fun RollGridHeader(
+    count: Int,
+    accent: Color,
+    onClose: () -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier.fillMaxWidth().background(
+                FrmlnColors.Chassis,
+            ).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(text = "FRMLN", style = FrmlnTextStyles.PillLabel.copy(color = accent, fontSize = 12.sp))
+            Text(text = "/", style = FrmlnTextStyles.Telemetry.copy(color = FrmlnColors.TextMuted))
+            Text(
+                text = "ROLL",
+                fontFamily = SansFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                color = FrmlnColors.TextPrimary,
+            )
+            Text(
+                text = "$count",
+                style =
+                    FrmlnTextStyles.Telemetry.copy(
+                        fontFeatureSettings = TABULAR_NUMERALS,
+                        color = FrmlnColors.TextSecondary,
+                    ),
+                modifier =
+                    Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(FrmlnColors.ModuleSurface)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+        Text(
+            text = "CAMERA",
+            style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextPrimary),
+            modifier =
+                Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(FrmlnColors.ModuleSurface)
+                    .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, RoundedCornerShape(4.dp))
+                    .clickable(onClick = onClose)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun RollEmptyState(modifier: Modifier = Modifier) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FrmlnEmblem(modifier = Modifier.padding(bottom = 4.dp))
+            Text(
+                text = "NO CAPTURES YET",
+                style = FrmlnTextStyles.PillLabel.copy(color = FrmlnColors.TextPrimary),
+            )
+            Text(
+                text = "Your RAW and graded photos will appear here.",
+                style = FrmlnTextStyles.Telemetry.copy(color = FrmlnColors.TextSecondary),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RollDetailView(
+    photos: List<Frame>,
+    initialFrame: Frame,
+    accent: Color,
+    onBack: () -> Unit,
+    onDelete: suspend (Frame) -> Unit,
 ) {
     val context = LocalContext.current
-    var confirm by remember(frame) { mutableStateOf(false) }
-    val info by produceState("", frame) {
-        value =
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.openInputStream(frame.files.first())?.use {
-                        val tags = ExifInterface(it)
-                        listOf("ImageDescription", "FNumber", "ExposureTime", "PhotographicSensitivity").mapNotNull {
-                                key ->
-                            tags.getAttribute(key)
-                        }.joinToString(" / ")
-                    }
-                }.getOrNull().orEmpty()
-            }
-    }
     val scope = rememberCoroutineScope()
-    var share by remember(frame) { mutableStateOf(false) }
-    var preparing by remember(frame) { mutableStateOf(false) }
-    var error by remember(frame) { mutableStateOf("") }
-    val status by produceState("Checking signatures", frame) {
-        value =
-            withContext(Dispatchers.IO) {
-                frame.files.mapIndexed { i, uri ->
-                    val ext = frame.format.split("+").reversed()[i]
-                    val valid =
-                        runCatching {
-                            val file = File.createTempFile("check", "." + ext.lowercase(), context.cacheDir)
-                            try {
-                                checkNotNull(context.contentResolver.openInputStream(uri)).use { src ->
-                                    file.outputStream().use { src.copyTo(it) }
-                                }
-                                PhotoCredentials.valid(file)
-                            } finally {
-                                file.delete()
-                            }
-                        }.getOrDefault(false)
-                    ext + if (valid)" signed" else " unverified"
-                }.joinToString("   /   ")
-            }
-    }
-    Text(status, Modifier.padding(horizontal = 16.dp), color = Color(0xffff925d), fontSize = 13.sp)
-    Text(info, Modifier.padding(horizontal = 16.dp), color = Color.LightGray, maxLines = 2, fontSize = 12.sp)
-    Row {
-        TextButton(onClick = {
-            share = !share
-            confirm = false
-        }) { Text(if (share)"Close" else "Share originals", color = Color.White) }
-        TextButton(onClick = {
-            confirm = true
-            share = false
-        }) { Text("Delete", color = Color.LightGray) }
-    }
-    if (share) {
-        fun send(uris: List<Uri>) {
-            context.startActivity(Intent.createChooser(OriginalShare.intent(context, uris), "Share originals"))
+    val startIndex = remember(initialFrame.stem, photos.size) { photos.indexOf(initialFrame).coerceAtLeast(0) }
+    val pager = rememberPagerState(initialPage = startIndex) { photos.size }
+    val frame = photos[pager.currentPage.coerceAtMost(photos.lastIndex)]
+    var showShare by remember(frame.stem) { mutableStateOf(false) }
+    var showDelete by remember(frame.stem) { mutableStateOf(false) }
+
+    val exifLine by produceState(exifCache[frame.stem].orEmpty(), frame.stem) {
+        if (value.isEmpty()) {
+            value = withContext(Dispatchers.IO) { readExifSummary(context, frame) }
+            exifCache[frame.stem] = value
         }
-        frame.files.forEachIndexed { i, uri ->
-            Choice(
-                if (frame.format.split("+").reversed()[i] == "JPG")"Full resolution JPEG" else "Original RAW (DNG)",
+    }
+    val sigKey = "${frame.stem}:${frame.files.size}"
+    val sigStatus by produceState(signatureCache[sigKey] ?: "CHECKING", sigKey) {
+        if (value == "CHECKING") {
+            value = withContext(Dispatchers.IO) { verifySignatures(context, frame) }
+            signatureCache[sigKey] = value
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        DetailTopBar(
+            index = pager.currentPage + 1,
+            total = photos.size,
+            sigStatus = sigStatus,
+            accent = accent,
+            onBack = onBack,
+        )
+        HorizontalHairline()
+        HorizontalPager(
+            state = pager,
+            beyondViewportPageCount = 1,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) { index ->
+            Photo(
+                uri = photos[index].files.first(),
+                edge = DETAIL_PREVIEW_EDGE,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        HorizontalHairline()
+        DetailBottomBar(
+            exifLine = exifLine.ifEmpty { frame.format },
+            accent = accent,
+            onShare = { showShare = true },
+            onDelete = { showDelete = true },
+        )
+    }
+
+    if (showShare) {
+        ShareSheetDialog(frame = frame, accent = accent, onDismiss = { showShare = false })
+    }
+    if (showDelete) {
+        DeleteConfirmDialog(
+            format = frame.format,
+            onConfirm = {
+                showDelete = false
+                scope.launch { onDelete(frame) }
+            },
+            onDismiss = { showDelete = false },
+        )
+    }
+}
+
+@Composable
+private fun DetailTopBar(
+    index: Int,
+    total: Int,
+    sigStatus: String,
+    accent: Color,
+    onBack: () -> Unit,
+) {
+    val sigColor =
+        when {
+            sigStatus.contains("SIGNED") -> FrmlnColors.AccentSignal
+            sigStatus == "CHECKING" -> FrmlnColors.TextSecondary
+            else -> FrmlnColors.AccentAmber
+        }
+    Row(
+        modifier =
+            Modifier.fillMaxWidth().background(
+                FrmlnColors.Chassis,
+            ).padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = "← ROLL",
+            style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextPrimary),
+            modifier =
+                Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(FrmlnColors.ModuleSurface)
+                    .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, RoundedCornerShape(4.dp))
+                    .clickable(onClick = onBack)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+        )
+        Text(
+            text = "$index / $total",
+            style =
+                FrmlnTextStyles.Telemetry.copy(
+                    fontFeatureSettings = TABULAR_NUMERALS,
+                    color = FrmlnColors.TextSecondary,
+                ),
+        )
+        Text(
+            text = sigStatus,
+            style = FrmlnTextStyles.MicroLabel.copy(fontSize = 9.sp, color = sigColor),
+            modifier =
+                Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(sigColor.copy(alpha = 0.12f))
+                    .border(FrmlnDimens.HairlineStroke, accent.copy(alpha = 0.25f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun DetailBottomBar(
+    exifLine: String,
+    accent: Color,
+    onShare: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Column(
+        modifier =
+            Modifier.fillMaxWidth().background(
+                FrmlnColors.Chassis,
+            ).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = exifLine,
+            style =
+                FrmlnTextStyles.Telemetry.copy(
+                    fontFeatureSettings = TABULAR_NUMERALS,
+                    color = FrmlnColors.TextSecondary,
+                ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(accent)
+                        .clickable(onClick = onShare)
+                        .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                send(listOf(uri))
+                Text(
+                    text = "SHARE ORIGINALS",
+                    style = FrmlnTextStyles.PillLabel.copy(color = FrmlnColors.DeepBlack),
+                )
+            }
+            Box(
+                modifier =
+                    Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(FrmlnColors.ModuleSurface)
+                        .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, RoundedCornerShape(6.dp))
+                        .clickable(onClick = onDelete)
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "DELETE",
+                    style = FrmlnTextStyles.PillLabel.copy(color = FrmlnColors.TextSecondary),
+                )
             }
         }
-        if (frame.files.size == 2) {
-            Choice("JPEG + RAW together") { send(frame.files) }
-            Choice(if (preparing)"Packing..." else "ZIP both files without compression") {
-                if (!preparing) {
-                    scope.launch {
-                        preparing = true
-                        runCatching {
-                            withContext(
-                                Dispatchers.IO,
-                            ) { OriginalShare.archive(context, frame.files, frame.stem) }
+    }
+}
+
+@Composable
+private fun ShareSheetDialog(
+    frame: Frame,
+    accent: Color,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var preparing by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val shape = RoundedCornerShape(10.dp)
+
+    fun send(uris: List<Uri>) {
+        context.startActivity(Intent.createChooser(OriginalShare.intent(context, uris), "Share originals"))
+    }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .clip(shape)
+                    .background(FrmlnColors.Chassis)
+                    .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, shape),
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .background(FrmlnColors.DeepBlack)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("SHARE ORIGINALS", style = FrmlnTextStyles.PillLabel.copy(color = accent, fontSize = 12.sp))
+                Text(
+                    text = "CLOSE",
+                    style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextPrimary),
+                    modifier = Modifier.clickable(onClick = onDismiss).padding(4.dp),
+                )
+            }
+            frame.files.forEachIndexed { i, uri ->
+                val isJpg = frame.format.split("+").reversed().getOrNull(i) == "JPG"
+                Choice(
+                    label = if (isJpg) "Full-resolution JPEG" else "Original 16-bit RAW (DNG)",
+                    trailing = if (isJpg) "JPG" else "DNG",
+                    accent = accent,
+                ) { send(listOf(uri)) }
+            }
+            if (frame.files.size == 2) {
+                Choice(label = "JPEG + RAW pair", trailing = "2 FILES", accent = accent) { send(frame.files) }
+                Choice(
+                    label = if (preparing) "Packing uncompressed ZIP..." else "Uncompressed ZIP archive",
+                    trailing = "ZIP",
+                    accent = accent,
+                ) {
+                    if (!preparing) {
+                        scope.launch {
+                            preparing = true
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    OriginalShare.archive(context, frame.files, frame.stem)
+                                }
+                            }.onSuccess { send(listOf(it)) }.onFailure { error = "Could not package files" }
+                            preparing = false
                         }
-                            .onSuccess { send(listOf(it)) }.onFailure { error = "Could not package files" }
-                        preparing = false
                     }
                 }
             }
+            HorizontalHairline()
+            Text(
+                text = error.ifEmpty { "Tip: Send as Document in WhatsApp/Telegram to preserve full quality & C2PA." },
+                style = FrmlnTextStyles.Telemetry.copy(color = FrmlnColors.TextSecondary),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            )
         }
-        Text(
-            error.ifEmpty { "Apps may resize photos. Send as a file to keep signatures and quality." },
-            Modifier.padding(16.dp),
-            color = Color.LightGray,
-            fontSize = 12.sp,
-        )
     }
-    if (confirm) {
-        Choice("Delete " + frame.format + " permanently?") { remove(frame) }
-        Choice("Cancel") { confirm = false }
+}
+
+@Composable
+private fun DeleteConfirmDialog(
+    format: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val shape = RoundedCornerShape(10.dp)
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .clip(shape)
+                    .background(FrmlnColors.Chassis)
+                    .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, shape),
+        ) {
+            Text(
+                text = "DELETE $format PERMANENTLY?",
+                style = FrmlnTextStyles.PillLabel.copy(color = FrmlnColors.ErrorRed),
+                modifier = Modifier.padding(16.dp),
+            )
+            Choice(label = "Delete files", accent = FrmlnColors.ErrorRed, action = onConfirm)
+            Choice(label = "Cancel", accent = FrmlnColors.TextSecondary, action = onDismiss)
+        }
     }
 }
 
@@ -259,39 +556,49 @@ private fun Photo(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val image by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, uri) {
-        value =
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    ThumbnailCache.read(context, uri, edge).asImageBitmap()
-                }.getOrNull()
-            }
+    val cached = remember(uri, edge) { ThumbnailCache.peek(uri, edge)?.asImageBitmap() }
+    val image by produceState<ImageBitmap?>(cached, uri, edge) {
+        if (value == null) {
+            value =
+                withContext(Dispatchers.IO) {
+                    runCatching { ThumbnailCache.read(context, uri, edge).asImageBitmap() }.getOrNull()
+                }
+        }
     }
     var scale by remember(uri) { mutableStateOf(1f) }
     var pan by remember(uri) { mutableStateOf(Offset.Zero) }
     val transform =
         rememberTransformableState { zoom, delta, _ ->
             scale = (scale * zoom).coerceIn(1f, 6f)
-            pan = if (scale == 1f)Offset.Zero else pan + delta
+            pan = if (scale == 1f) Offset.Zero else pan + delta
         }
     val zoomable =
-        if (edge < 500) {
+        if (edge <= 512) {
             modifier
         } else {
-            modifier.pointerInput(uri) {
-                detectTapGestures(onDoubleTap = {
-                    scale = if (scale == 1f)2f else 1f
-                    pan = Offset.Zero
-                })
-            }.transformable(transform, canPan = { scale > 1f }).graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = pan.x
-                translationY = pan.y
-            }
+            modifier
+                .pointerInput(uri) {
+                    detectTapGestures(onDoubleTap = {
+                        scale = if (scale == 1f) 2.2f else 1f
+                        pan = Offset.Zero
+                    })
+                }
+                .transformable(transform, canPan = { scale > 1f })
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = pan.x
+                    translationY = pan.y
+                }
         }
-    image?.let { Image(it, "Capture", zoomable, contentScale = if (edge < 500)ContentScale.Crop else ContentScale.Fit) }
-        ?: Box(modifier.background(Color(0xff181a1f)))
+    image?.let {
+        Image(
+            bitmap = it,
+            contentDescription = "Capture",
+            modifier = zoomable,
+            contentScale = if (edge <= 512) ContentScale.Crop else ContentScale.Fit,
+        )
+    } ?: Box(modifier.background(FrmlnColors.ModuleSurface))
 }
 
 private fun readPage(
@@ -305,7 +612,6 @@ private fun readPage(
             return cursor.getLong(2) to cursor.getLong(0)
         }
         val name = cursor.getString(1).orEmpty()
-
         val ext = name.substringAfterLast('.').uppercase()
         if (name.startsWith("FRMLN_") && ext in listOf("JPG", "DNG")) {
             pairs.getOrPut(name.substringBeforeLast('.')) { sortedMapOf() }
@@ -315,28 +621,91 @@ private fun readPage(
     return null
 }
 
+private fun readExifSummary(
+    context: Context,
+    frame: Frame,
+): String =
+    runCatching {
+        context.contentResolver.openInputStream(frame.files.first())?.use { stream ->
+            val tags = ExifInterface(stream)
+            val desc = tags.getAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION)?.takeIf { it.isNotBlank() }
+            val fNum = tags.getAttribute(ExifInterface.TAG_F_NUMBER)?.let { "f/$it" }
+            val exp =
+                tags.getAttribute(ExifInterface.TAG_EXPOSURE_TIME)?.toDoubleOrNull()?.let { sec ->
+                    if (sec >= 1.0) "${sec.roundToInt()}s" else "1/${(1.0 / sec).roundToInt()}s"
+                }
+            val iso = tags.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY)?.let { "ISO $it" }
+            listOfNotNull(desc, fNum, exp, iso).joinToString("  ·  ")
+        }
+    }.getOrNull().orEmpty()
+
+private fun verifySignatures(
+    context: Context,
+    frame: Frame,
+): String {
+    val exts = frame.format.split("+").reversed()
+    val validCount =
+        frame.files.indices.count { i ->
+            val ext = exts.getOrElse(i) { "jpg" }.lowercase()
+            runCatching {
+                val file = File.createTempFile("c2pa_chk", ".$ext", context.cacheDir)
+                try {
+                    checkNotNull(context.contentResolver.openInputStream(frame.files[i])).use { src ->
+                        file.outputStream().use { src.copyTo(it) }
+                    }
+                    PhotoCredentials.valid(file)
+                } finally {
+                    file.delete()
+                }
+            }.getOrDefault(false)
+        }
+    return when {
+        validCount == frame.files.size -> "C2PA SIGNED"
+        validCount > 0 -> "PARTIAL C2PA"
+        else -> "UNVERIFIED"
+    }
+}
+
 @Composable
 private fun RollTile(
     frame: Frame,
+    accent: Color,
     open: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(6.dp)
-    Box(Modifier.padding(3.dp).aspectRatio(0.8f).clip(shape).clickable(onClick = open)) {
-        Photo(frame.files.first(), 480, Modifier.fillMaxSize())
-        val look =
-            frame.stem.substringAfterLast('_').takeIf {
-                it in
-                    LookId.entries.map {
-                            look ->
-                        look.name
-                    }
-            }.orEmpty()
+    val shape = RoundedCornerShape(4.dp)
+    val look = frame.stem.substringAfterLast('_').takeIf { it in LOOK_NAMES }.orEmpty()
+    Box(
+        modifier =
+            Modifier
+                .padding(2.dp)
+                .aspectRatio(0.82f)
+                .clip(shape)
+                .background(FrmlnColors.ModuleSurface)
+                .clickable(onClick = open),
+    ) {
+        Photo(uri = frame.files.first(), edge = GRID_THUMB_EDGE, modifier = Modifier.fillMaxSize())
         Row(
-            Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0xb30d0e11)).padding(6.dp),
+            modifier =
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, FrmlnColors.DeepBlack.copy(alpha = 0.85f)),
+                        ),
+                    )
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(look, Modifier.weight(1f), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            Text(if (frame.files.size == 2)"RAW+" else frame.format, color = Color(0xffff986e), fontSize = 10.sp)
+            Text(
+                text = look,
+                style = FrmlnTextStyles.MicroLabel.copy(fontSize = 9.sp, color = FrmlnColors.TextPrimary),
+            )
+            Text(
+                text = if (frame.files.size == 2) "RAW+" else frame.format,
+                style = FrmlnTextStyles.MicroLabel.copy(fontSize = 9.sp, color = accent),
+            )
         }
     }
 }

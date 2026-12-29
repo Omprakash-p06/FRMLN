@@ -127,7 +127,7 @@ internal fun InstrumentOverlays(
 ) {
     val accent = Color(state.accentTheme.colorArgb)
     if (state.panel == "ROLL") {
-        FilmRoll(vm, state.rollCount)
+        FilmRoll(vm = vm, count = state.rollCount, accent = accent)
     } else if (state.panel.isNotEmpty()) {
         val sheetShape = RoundedCornerShape(10.dp)
         Dialog(
