@@ -47,10 +47,7 @@ jobs:
           ./gradlew ktlintCheck detekt lintDebug testDebugUnitTest assembleRelease bundleRelease --no-daemon
 
       - name: Verify signed release APK and AAB signatures
-        run: |
-          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
-          "${APKSIGNER}" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
-          jarsigner -verify -strict app/build/outputs/bundle/release/app-release.aab
+        run: bash scripts/verify-release.sh
 
       - name: Clean temporary keystore
         if: always()
