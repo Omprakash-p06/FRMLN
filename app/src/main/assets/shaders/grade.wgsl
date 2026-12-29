@@ -59,15 +59,40 @@ fn grade(working:vec3f)->vec3f {
 }
 @compute @workgroup_size(8,8)
 fn main(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_id) local:vec3u) {
- // Load each shaded mosaic value once, including the 2-pixel halo.
- for(var i=local.y*8u+local.x;i<144u;i+=64u){
-   let x=i32(id.x-local.x+i%12u)-2;
-   let y=i32(id.y-local.y+i/12u);
-   tile[i]=sensorAt(min(x,i32(p[0])+1),min(y,i32(p[1])+3));
+ // Sample one calibrated site per 16x16 square during the anchor pass.
+ let lane=local.y*8u+local.x;
+ let ox=i32(id.x-local.x);
+ let oy=i32(id.y-local.y);
+ let sampling=p[39]>0;
+ let selected=(ox%16==0 && oy%16==0);
+ let samples=select(784u,select(25u,0u,selected),sampling);
+ for(var i=lane;i<samples;i+=64u){
+  let slot=select(i,8u+i%5u+(8u+i/5u)*28u,sampling);
+  let x=ox+i32(slot%28u)-10;
+  let y=oy+i32(slot/28u);
+  tile[slot]=sensorAt(min(x,i32(p[0])+9),min(y,i32(p[1])+19));
  }
  workgroupBarrier();
+ if(sampling && selected && lane==0u){
+  pixels[id.y*u32(p[0])+id.x]=bitcast<u32>(dot(develop(10,10,u32(p[3])),luma));
+ }
+ for(var i=lane;i<select(576u,0u,sampling);i+=64u){
+  let tx=i32(i%24u)-8;
+  let ty=i32(i/24u)-8;
+  let x=clamp(ox+tx,0,i32(p[0])-1);
+  let y=clamp(oy+ty,-i32(p[2]),i32(p[38])-1-i32(p[2]));
+  let site=u32((x&1)+2*((y+i32(p[2]))&1))^u32(p[3]);
+  let rgb=develop(x-ox+10,y-oy+10,site);
+  working[i]=vec4f(rgb,dot(rgb,luma));
+ }
+ workgroupBarrier();
+ let r=i32(p[37]);
+ guided(lane,r,sampling);
+ if(sampling){return;}
  if(id.x>=u32(p[0])||id.y>=u32(p[1])){return;}
- let site=((id.x&1u)+2u*((id.y+u32(p[2]))&1u))^u32(p[3]);
- let c=grade(spatial(develop(i32(local.x)+2,i32(local.y)+2,site)));
- pixels[id.y*u32(p[0])+id.x]=pack4x8unorm(vec4f(userGrade(c).bgr,1));
+ let i=(local.y+8u)*24u+local.x+8u;
+ let outputIndex=id.y*u32(p[0])+id.x;
+
+ let c=grade(spatial(lane,i,r));
+ pixels[outputIndex]=pack4x8unorm(vec4f(userGrade(c).bgr,1));
 }
