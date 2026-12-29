@@ -26,12 +26,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Holds [CameraUiState] and owns the Milestone 0 [WebGpuDispatcher] and [GpuSelfTest] gate.
+ * Holds [CameraUiState] and owns the [WebGpuDispatcher] and [GpuSelfTest] gate.
  */
 @Suppress("TooManyFunctions")
 class CameraViewModel(application: Application) : AndroidViewModel(application) {
     private val webGpuDispatcher = WebGpuDispatcher()
-    internal var engine: BandedDevelopEngine? = null
+    private var engine: BandedDevelopEngine? = null
     private val gpuSelfTest =
         GpuSelfTest(webGpuDispatcher.dispatcher) {
             checkNotNull(engine).verify()
@@ -64,18 +64,51 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             CameraUiState(
                 captureFormat = CaptureFormat.valueOf(checkNotNull(prefs.getString("format", "RAW_JPG"))),
                 look = LookId.valueOf(checkNotNull(prefs.getString("look", "NEUT"))),
+                copyrightLabel =
+                    prefs.getString("copyright", null)
+                        ?: android.os.Build.MODEL.uppercase(java.util.Locale.US),
             ),
         )
     private var controller: CameraSessionController? = null
     private val store = CaptureStore(application, webGpuDispatcher.dispatcher)
     private val io = CoroutineScope(Dispatchers.IO)
 
+    fun clearNotice() {
+        _uiState.update { if (it.notice.endsWith("saved")) it.copy(notice = "") else it }
+    }
+
+    fun previewDimensions(): Pair<Int, Int>? = controller?.currentPreviewSize()
+
+    fun resetProgressIfComplete() {
+        _uiState.update { state ->
+            if (!state.busy && state.processingProgress >= 1f) {
+                state.copy(captureProgress = 0f, processingProgress = 0f)
+            } else {
+                state
+            }
+        }
+    }
+
     fun attach(texture: SurfaceTexture) {
         detach()
         val state = _uiState.value
         if (state.capabilities?.largestRawSize == null) return
+        _uiState.update { it.copy(notice = "", captureProgress = 0f, processingProgress = 0f) }
         controller =
-            CameraSessionController(getApplication<Application>(), state, store, io) { message, saved, busy ->
+            CameraSessionController(
+                context = getApplication<Application>(),
+                initial = state,
+                store = store,
+                scope = io,
+                onProgress = { cap, proc ->
+                    _uiState.update {
+                        it.copy(
+                            captureProgress = cap.coerceIn(0f, 1f),
+                            processingProgress = proc.coerceIn(0f, 1f),
+                        )
+                    }
+                },
+            ) { message, saved, busy ->
                 android.util.Log.i("FRMLN", message)
                 _uiState.update {
                     it.copy(notice = message, busy = busy, rollCount = it.rollCount + if (saved) 1 else 0)
@@ -196,7 +229,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val camera = controller ?: return
         val state = _uiState.value
         if (state.isShutterEnabled) {
-            _uiState.value = state.copy(busy = true, notice = "Capturing")
+            _uiState.value =
+                state.copy(
+                    busy = true,
+                    notice = "Capturing",
+                    captureProgress = 0.15f,
+                    processingProgress = 0f,
+                    capturePulseId = state.capturePulseId + 1,
+                )
             camera.shoot(state, engine)
         }
     }

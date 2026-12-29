@@ -190,12 +190,14 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
             }
         }
 
+    @Suppress("LongParameterList")
     fun render(
         file: File,
         dimensions: Pair<Int, Int>,
         crop: Crop,
         params: FloatArray,
         target: File,
+        onBandProgress: (Float) -> Unit = {},
     ) = checked {
         val (width, height) = dimensions
         val started = android.os.SystemClock.elapsedRealtime()
@@ -223,6 +225,7 @@ class BandedDevelopEngine(context: Context) : AutoCloseable {
                             }
                         }
                         bitmap.setPixels(colors, 0, crop.width, 0, top, crop.width, count)
+                        onBandProgress(((top + count).toFloat() / crop.height).coerceIn(0f, 1f))
                     }
                 }
             }

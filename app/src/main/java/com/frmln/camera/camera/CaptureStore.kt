@@ -53,11 +53,15 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         jpg: File,
         r: CaptureResult,
         orientation: Int,
+        copyright: String,
     ) {
         val exif = ExifInterface(jpg)
         exif.setAttribute(ExifInterface.TAG_MAKE, Build.MANUFACTURER)
         exif.setAttribute(ExifInterface.TAG_MODEL, Build.MODEL)
         exif.setAttribute(ExifInterface.TAG_SOFTWARE, "FRMLN")
+        if (copyright.isNotBlank()) {
+            exif.setAttribute(ExifInterface.TAG_COPYRIGHT, copyright)
+        }
         exif.setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())
         exif.setAttribute(
             ExifInterface.TAG_DATETIME_ORIGINAL,
@@ -104,12 +108,15 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         raw: File,
         r: CaptureResult,
         shot: Shot,
-    ): String = writer.withLock { writePair(raw, r, shot) }
+        onProgress: (Float) -> Unit = {},
+    ): String = writer.withLock { writePair(raw, r, shot, onProgress) }
 
+    @Suppress("MagicNumber")
     private suspend fun writePair(
         raw: File,
         r: CaptureResult,
         shot: Shot,
+        onProgress: (Float) -> Unit,
     ): String {
         val (state, c, orientation) = shot
         val dimensions = shot.dimensions
@@ -120,25 +127,38 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         val dng = File(context.cacheDir, "$name.dng")
         val jpg = File(context.cacheDir, "$name.jpg")
         try {
+            onProgress(0.08f)
             writeDng(shot, r, dng, raw)
             val original = dng.length()
             runCatching { patchCrop(dng, ratio.longSide, ratio.shortSide) }.onFailure {
                 android.util.Log.w("FRMLN", "No crop hint at $original bytes", it)
             }
+            onProgress(if (engine == null) 0.65f else 0.22f)
             publish(dng, "$name.dng", "image/x-adobe-dng")
-            if (engine == null) return "DNG saved"
+            if (engine == null) {
+                onProgress(1f)
+                return "DNG saved"
+            }
+            onProgress(0.28f)
             return runCatching {
                 val params = parameters(c, r, state.look.ordinal, dimensions)
                 val area = requireNotNull(c.get(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE))
                 val region = crop(area.width(), area.height(), ratio.longSide, ratio.shortSide)
                 val active = region.copy(x = region.x + params[14].toInt(), y = region.y + params[15].toInt())
                 require(active.x + active.width <= width && active.y + active.height <= height)
-                withContext(gpu) { engine.render(raw, dimensions, active, params, jpg) }
-                metadata(jpg, r, orientation)
+                withContext(gpu) {
+                    engine.render(raw, dimensions, active, params, jpg) { bandFraction ->
+                        onProgress(0.28f + bandFraction * 0.56f)
+                    }
+                }
+                onProgress(0.90f)
+                metadata(jpg, r, orientation, state.copyrightLabel)
                 publish(jpg, "$name.jpg", "image/jpeg")
+                onProgress(1f)
                 "DNG + JPG saved"
             }.getOrElse {
                 android.util.Log.e("FRMLN", "Develop failed", it)
+                onProgress(1f)
                 "DNG saved · JPEG failed"
             }
         } finally {

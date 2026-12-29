@@ -155,6 +155,12 @@ internal fun LiveFinder(
         delay(1100)
         point = null
     }
+    LaunchedEffect(state.notice) {
+        if (state.notice.endsWith("saved")) {
+            delay(1800)
+            vm.clearNotice()
+        }
+    }
     val feed = remember(vm) { Feed(vm) }
     DisposableEffect(vm) { onDispose { vm.detach() } }
     Box(
@@ -191,17 +197,26 @@ internal fun LiveFinder(
         }
     }
     if (settings) {
-        AlertDialog(
-            onDismissRequest = { settings = false },
-            containerColor = FrmlnColors.ModuleSurface,
-            title = { Text("Quick settings", color = Color.White) },
-            text = { Text("RAW-Only skips JPEG development", color = Color.White) },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.toggleCaptureFormat()
-                }) { Text(state.captureFormat.label, color = FrmlnColors.AccentOrange) }
-            },
-            dismissButton = { TextButton(onClick = { settings = false }) { Text("Done", color = Color.White) } },
-        )
+        QuickSettings(state, vm) { settings = false }
     }
+}
+
+@Composable
+private fun QuickSettings(
+    state: CameraUiState,
+    vm: CameraViewModel,
+    close: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = close,
+        containerColor = FrmlnColors.ModuleSurface,
+        title = { Text("Quick settings", color = Color.White) },
+        text = { Text("RAW-Only skips JPEG development", color = Color.White) },
+        confirmButton = {
+            TextButton(onClick = {
+                vm.toggleCaptureFormat()
+            }) { Text(state.captureFormat.label, color = FrmlnColors.AccentOrange) }
+        },
+        dismissButton = { TextButton(onClick = close) { Text("Done", color = Color.White) } },
+    )
 }

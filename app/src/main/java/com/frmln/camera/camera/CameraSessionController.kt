@@ -38,6 +38,7 @@ internal class CameraSessionController(
     private val initial: CameraUiState,
     private val store: CaptureStore,
     private val scope: CoroutineScope,
+    private val onProgress: (capture: Float, processing: Float) -> Unit = { _, _ -> },
     private val notify: (String, Boolean, Boolean) -> Unit,
 ) : AutoCloseable {
     private val thread = HandlerThread("frmln-camera").apply { start() }
@@ -75,8 +76,13 @@ internal class CameraSessionController(
 
     @Volatile var reading: Pair<Long, Int>? = null
     private var started = 0L
+    private var queued: CaptureStore.Shot? = null
     private var writing = 0
     private var triggerFrame = Long.MAX_VALUE
+
+    @Volatile private var previewSize: Pair<Int, Int>? = null
+
+    fun currentPreviewSize(): Pair<Int, Int>? = previewSize
 
     fun start(texture: SurfaceTexture) {
         val sizes =
@@ -86,6 +92,7 @@ internal class CameraSessionController(
             sizes.filter {
                 it.width <= 1920
             }.minByOrNull { abs(it.width * 3 - it.height * 4) * 10000 - it.width } ?: sizes.last()
+        previewSize = size.width to size.height
         texture.setDefaultBufferSize(size.width, size.height)
         preview = Surface(texture)
         orientation.enable()
@@ -275,33 +282,50 @@ internal class CameraSessionController(
         value: CameraUiState,
         engine: com.frmln.camera.gpu.BandedDevelopEngine?,
     ) {
-        started = android.os.SystemClock.elapsedRealtime()
         val rotation = (degrees + caps.sensorOrientationDeg) % 360
         val tag = listOf(1, 6, 3, 8)[rotation / 90]
+        val pressed = android.os.SystemClock.elapsedRealtime()
         handler.post {
-            if (session == null || shot != null || writing >= 2) {
-                notify("Camera busy", false, false)
-                return@post
-            }
             val backend = engine.takeIf { !value.isRawOnly && value.gpuState is GpuState.Ready }
             val pending = CaptureStore.Shot(value, c, tag, dimensions, backend)
-            shot = pending
-            triggerFrame = Long.MAX_VALUE
-            runCatching {
-                val q = request()
-                q.setTag(pending)
-                if (value.mode == CameraMode.P) q.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, 1)
-                if (value.focus < 0) q.set(CaptureRequest.CONTROL_AF_TRIGGER, 1)
-                session?.capture(q.build(), feedback, handler)
-                handler.postDelayed({ if (shot === pending && !fired) fire() }, 1500)
-                handler.postDelayed({ if (shot === pending) fail(null) }, 5000 + value.shutter / 1000000)
-            }.onFailure { fail(it) }
+            when {
+                session == null -> notify("Camera unavailable", false, false)
+                shot == null && writing < 2 -> {
+                    begin(pending)
+                    val delay = android.os.SystemClock.elapsedRealtime() - pressed
+                    android.util.Log.i("FRMLN", "request submitted ms=$delay")
+                }
+                queued == null && writing == 0 -> {
+                    queued = pending
+                    notify("Queued", false, true)
+                }
+                else -> notify("Camera busy", false, true)
+            }
         }
+    }
+
+    private fun begin(pending: CaptureStore.Shot) {
+        val value = pending.state
+        started = android.os.SystemClock.elapsedRealtime()
+        shot = pending
+        triggerFrame = Long.MAX_VALUE
+        runCatching {
+            val q = request()
+            q.setTag(pending)
+            if (value.mode == CameraMode.P) q.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, 1)
+            if (value.focus < 0) q.set(CaptureRequest.CONTROL_AF_TRIGGER, 1)
+            session?.capture(q.build(), feedback, handler)
+            onProgress(0.32f, 0f)
+            notify("Capturing", false, writing > 0)
+            handler.postDelayed({ if (shot === pending && !fired) fire() }, 1500)
+            handler.postDelayed({ if (shot === pending) fail(null) }, 5000 + value.shutter / 1000000)
+        }.onFailure { fail(it) }
     }
 
     private fun fire() {
         val pending = shot ?: return
         fired = true
+        onProgress(0.68f, 0f)
         runCatching {
             session?.capture(
                 request(true).build(),
@@ -360,17 +384,27 @@ internal class CameraSessionController(
         writing++
         val handoff = android.os.SystemClock.elapsedRealtime() - started
         android.util.Log.i("FRMLN", "handoff ms=$handoff")
-        notify("Saving", false, writing >= 2)
+        onProgress(1f, 0.05f)
+        val next = queued
+        queued = null
+        if (next == null) notify("Saving", false, writing >= 2) else begin(next)
         scope.launch {
             val message =
-                runCatching { store.save(frame, metadata, pending) }.getOrElse {
+                runCatching {
+                    store.save(frame, metadata, pending) { proc ->
+                        onProgress(1f, proc)
+                    }
+                }.getOrElse {
                     android.util.Log.e("FRMLN", "Write failed", it)
                     "Save failed"
                 }
             frame.delete()
             handler.post {
                 writing--
-                notify(message, message.startsWith("DNG"), shot != null)
+                if (queued == null && shot == null) {
+                    onProgress(1f, 1f)
+                }
+                notify(message, message.startsWith("DNG"), queued != null)
             }
         }
     }
@@ -393,12 +427,15 @@ internal class CameraSessionController(
     }
 
     private fun fail(error: Throwable?) {
+        queued = null
         android.util.Log.e("FRMLN", "Capture failed", error)
+        onProgress(0f, 0f)
         reset()
         notify("Capture failed", false, false)
     }
 
     private fun release() {
+        queued = null
         session?.close()
         session = null
         device?.close()
