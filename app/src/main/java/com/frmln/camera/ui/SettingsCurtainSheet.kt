@@ -141,7 +141,7 @@ private fun KeepShootingHandle(onDismiss: () -> Unit) {
                         drag += dragAmount
                     }
                 }
-                .padding(top = 34.dp, bottom = 14.dp),
+                .padding(top = 24.dp, bottom = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
@@ -160,7 +160,7 @@ private fun KeepShootingHandle(onDismiss: () -> Unit) {
             letterSpacing = 1.4.sp,
             color = FrmlnColors.TextPrimary,
         )
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(10.dp))
         Box(
             modifier =
                 Modifier
@@ -182,10 +182,10 @@ private fun CopyrightSection(
             Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 9.dp),
     ) {
         Text(text = "COPYRIGHT", style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextSecondary))
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(5.dp))
         Text(
             text = label,
             fontFamily = SansFamily,
@@ -208,10 +208,10 @@ private fun FormatSection(
 ) {
     val view = LocalView.current
     Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp),
     ) {
         Text(text = "FORMAT", style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextSecondary))
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(7.dp))
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(28.dp),
@@ -309,9 +309,9 @@ private fun SettingsOptionRow(
     onSelectIndex: (Int) -> Unit,
 ) {
     val view = LocalView.current
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp)) {
         Text(text = title, style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextSecondary))
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(7.dp))
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(22.dp),
@@ -344,9 +344,9 @@ private fun AccentColorSection(
     onSelect: (UiAccentTheme) -> Unit,
 ) {
     val view = LocalView.current
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp)) {
         Text(text = "UI COLOUR", style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextSecondary))
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(7.dp))
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,

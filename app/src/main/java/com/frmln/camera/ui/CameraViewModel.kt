@@ -214,7 +214,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     return@launch
                 }
             android.util.Log.i("FRMLN", "GPU initialization ns=" + (System.nanoTime() - initStart))
-            val result = gpuSelfTest.run()
+            val first = gpuSelfTest.run()
+            val result =
+                if (!first.passed && first.detail.contains("budget")) {
+                    android.util.Log.w("FRMLN", "Cold GPU self-test retrying after warmup: ${first.detail}")
+                    gpuSelfTest.run()
+                } else {
+                    first
+                }
             android.util.Log.i("FRMLN", result.toString())
             _uiState.update { it.copy(gpuState = result.gpuState) }
         }
