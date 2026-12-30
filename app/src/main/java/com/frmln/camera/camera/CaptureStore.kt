@@ -8,7 +8,6 @@ import android.hardware.camera2.DngCreator
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Size
-import androidx.exifinterface.media.ExifInterface
 import com.frmln.camera.gpu.GpuResourceManager
 import com.frmln.camera.ui.CameraUiState
 import kotlinx.coroutines.CoroutineDispatcher
@@ -26,10 +25,11 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
     private fun sign(
         file: File,
         state: CameraUiState,
+        metadata: CaptureMetadata,
         aebOffset: Int? = null,
     ) {
         status =
-            runCatching { PhotoCredentials.sign(file, state, aebOffset) }.onFailure {
+            runCatching { PhotoCredentials.sign(file, state, aebOffset, exif = metadata.assertion()) }.onFailure {
                 android.util.Log.w("FRMLN", "Signing failed for " + file.extension, it)
             }.getOrDefault(com.frmln.camera.ui.C2paBadgeStatus.UNSIGNED)
         android.util.Log.i("FRMLN", file.extension + " " + status.label)
@@ -61,41 +61,6 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
                 check(resolver.update(uri, values, null, null) == 1)
             }
         }.onFailure { resolver.delete(uri, null, null) }.getOrThrow()
-    }
-
-    private fun metadata(
-        jpg: File,
-        r: CaptureResult,
-        orientation: Int,
-        state: CameraUiState,
-    ) {
-        val exif = ExifInterface(jpg)
-        exif.setAttribute(ExifInterface.TAG_MAKE, Build.MANUFACTURER)
-        exif.setAttribute(ExifInterface.TAG_MODEL, Build.MODEL)
-        exif.setAttribute(ExifInterface.TAG_SOFTWARE, "FRMLN")
-        exif.setAttribute(
-            ExifInterface.TAG_IMAGE_DESCRIPTION,
-            "FRMLN | ${state.look.label} | ${state.ratio.label}",
-        )
-        if (state.copyrightLabel.isNotBlank()) {
-            exif.setAttribute(ExifInterface.TAG_COPYRIGHT, state.copyrightLabel)
-        }
-        exif.setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())
-        exif.setAttribute(
-            ExifInterface.TAG_DATETIME_ORIGINAL,
-            SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date()),
-        )
-        r.get(CaptureResult.SENSOR_SENSITIVITY)?.let {
-            exif.setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, it.toString())
-        }
-        r.get(
-            CaptureResult.SENSOR_EXPOSURE_TIME,
-        )?.let { exif.setAttribute(ExifInterface.TAG_EXPOSURE_TIME, "$it/1000000000") }
-        r.get(CaptureResult.LENS_APERTURE)?.let { exif.setAttribute(ExifInterface.TAG_F_NUMBER, it.toString()) }
-        r.get(CaptureResult.LENS_FOCAL_LENGTH)?.let { exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH, it.toString()) }
-        state.gps?.let { exif.setGpsInfo(it) }
-        exif.saveAttributes()
-        ExifApp1Guard.verify(jpg)
     }
 
     data class Shot(
@@ -140,7 +105,8 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         shot: Shot,
         onProgress: (Float) -> Unit,
     ): String {
-        val (state, c, orientation) = shot
+        val (state, c) = shot
+        val metadata = captureMetadata(shot, r)
         val dimensions = shot.dimensions
         val manager = shot.manager
         val (width, height) = dimensions
@@ -154,11 +120,11 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
             onProgress(0.08f)
             writeDng(shot, r, dng, raw)
             val original = dng.length()
-            runCatching { patchCrop(dng, ratio.longSide, ratio.shortSide) }.onFailure {
+            runCatching { patchCrop(dng, ratio.longSide, ratio.shortSide, metadata, state.gps) }.onFailure {
                 android.util.Log.w("FRMLN", "No crop hint at $original bytes", it)
             }
             onProgress(if (manager == null) 0.65f else 0.22f)
-            sign(dng, state, shot.aebOffset)
+            sign(dng, state, metadata, shot.aebOffset)
             publish(dng, "$name.dng", "image/x-adobe-dng")
             if (manager == null) {
                 onProgress(1f)
@@ -182,8 +148,8 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
                     }
                 android.util.Log.i("FRMLN", "developed tier=" + tier.name)
                 onProgress(0.90f)
-                metadata(jpg, r, orientation, state)
-                sign(jpg, state, shot.aebOffset)
+                metadata.write(jpg, state)
+                sign(jpg, state, metadata, shot.aebOffset)
                 publish(jpg, "$name.jpg", "image/jpeg")
                 onProgress(1f)
                 "${state.look.label} · DNG + JPG saved"

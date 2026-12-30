@@ -84,6 +84,7 @@ internal object PhotoCredentials {
         state: CameraUiState,
         aebOffset: Int? = null,
         combinedRawJpg: Boolean = false,
+        exif: Map<String, String> = emptyMap(),
     ): C2paBadgeStatus {
         val spec =
             C2paManifestBuilder.fromState(
@@ -92,7 +93,7 @@ internal object PhotoCredentials {
                 state = state,
                 aebOffset = aebOffset,
                 combinedRawJpg = combinedRawJpg,
-            )
+            ).copy(exif = exif)
         return signWithJson(file, C2paManifestBuilder.buildJson(spec))
     }
 

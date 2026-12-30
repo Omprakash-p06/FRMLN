@@ -2,7 +2,6 @@ package com.frmln.camera.camera
 
 import java.io.File
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.security.MessageDigest
 import kotlin.math.min
 
@@ -51,59 +50,28 @@ fun spool(
     check(expected.contentEquals(digest.digest()))
 }
 
-// Append a replacement IFD0 without moving strips, MakerNotes or nested IFDs.
+// Commit the new root only once all nested directories are complete.
 @Suppress("MagicNumber")
-fun patchCrop(
+internal fun patchCrop(
     file: File,
     a: Int,
     b: Int,
+    metadata: CaptureMetadata,
+    location: android.location.Location?,
 ) {
     java.io.RandomAccessFile(file, "rw").use { io ->
-        fun read(
-            offset: Long,
-            n: Int,
-        ): ByteBuffer {
-            require(offset >= 0 && offset + n <= io.length())
-            io.seek(offset)
-            return ByteBuffer.wrap(ByteArray(n).also(io::readFully)).order(ByteOrder.LITTLE_ENDIAN)
-        }
-        val head = read(0, 8)
+        val head = io.block(0, 8)
         require(head.int == 0x002a4949)
-        val start = head.int.toLong()
-        val count = read(start, 2).short.toInt()
-        require(count in 1..4096)
-        val entries = sortedMapOf<Int, ByteArray>()
-        repeat(count) { i ->
-            val entry = read(start + 2 + 12L * i, 12)
-            entries[entry.short.toInt() and 65535] = entry.array()
-        }
-        val next = read(start + 2 + 12L * count, 4).int
-        val active = ByteBuffer.wrap(requireNotNull(entries[50829])).order(ByteOrder.LITTLE_ENDIAN)
-        require(active.getShort(2).toInt() == 4 && active.getInt(4) == 4)
-        val bounds = read(active.getInt(8).toLong(), 16)
+        val root = Directory(io, head.int)
+        root.identity(io, metadata, location)
+        val raw = root.value(330)?.let { Directory(io, it) } ?: root
+        val bounds = requireNotNull(raw.data(50829))
         val region = crop(bounds.getInt(12) - bounds.getInt(4), bounds.getInt(8) - bounds.getInt(0), a, b)
-        io.seek(io.length())
-        if (io.length() % 2L != 0L) io.write(0)
-
-        fun put(
-            tag: Int,
-            x: Int,
-            y: Int,
-        ) {
-            val offset = Math.toIntExact(io.filePointer)
-            io.write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(x).putInt(y).array())
-            entries[tag] =
-                ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
-                    .putShort(tag.toShort()).putShort(4).putInt(2).putInt(offset).array()
-        }
-        put(50719, region.x, region.y)
-        put(50720, region.width, region.height)
-        val ptr = Math.toIntExact(io.filePointer)
-        io.writeShort(java.lang.Short.reverseBytes(entries.size.toShort()).toInt())
-        entries.values.forEach(io::write)
-        io.writeInt(Integer.reverseBytes(next))
+        raw.field(50719, 4, 2, little(8).putInt(region.x).putInt(region.y).array())
+        raw.field(50720, 4, 2, little(8).putInt(region.width).putInt(region.height).array())
+        if (raw !== root) root.number(330, raw.append())
+        val ptr = root.append()
         io.seek(4)
-        io.writeInt(Integer.reverseBytes(ptr))
-        check(read(4, 4).int == ptr)
+        io.write(little(4).putInt(ptr).array())
     }
 }
