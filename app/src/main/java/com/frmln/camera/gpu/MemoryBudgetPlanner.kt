@@ -16,8 +16,8 @@ object MemoryBudgetPlanner {
     const val LOW_MEMORY_HEADROOM_BYTES = 96L * MIB
     val BAND_LADDER: List<Int> = listOf(256, 192, 128, 64, 32)
 
-    private const val RAW_HALO_ROWS = 20
-    private const val GUIDED_HALO_ROWS = 16
+    private const val RAW_HALO_ROWS = 32
+    private const val GUIDED_HALO_ROWS = 24
     private const val FIXED_OVERHEAD_BYTES = 8L * MIB
     private const val BYTES_PER_FLOAT = 4L
     private const val PORTABLE_RGB_BYTES = 16L
@@ -58,7 +58,7 @@ object MemoryBudgetPlanner {
         val portableScratch =
             if (portable) {
                 widthLong * (bandRowsLong + GUIDED_HALO_ROWS) * PORTABLE_RGB_BYTES +
-                    (widthLong + 8L) * (bandRowsLong + GUIDED_HALO_ROWS / 2L) * PORTABLE_COEFFICIENT_BYTES
+                    (widthLong + 8L) * (bandRowsLong + 8L) * PORTABLE_COEFFICIENT_BYTES
             } else {
                 0L
             }

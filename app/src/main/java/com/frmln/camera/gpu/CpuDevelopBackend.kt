@@ -173,7 +173,7 @@ class CpuDevelopBackend : RenderBackend {
     ) {
         var index = 0
         for (i in 0 until rows + RAW_HALO) {
-            val line = abs(top + i - 10)
+            val line = abs(top + i - 16)
             val reflected = min(line, 2 * height - 2 - line)
             io.seek(reflected.toLong() * width * 2L)
             io.readFully(rowBytes)
@@ -194,7 +194,7 @@ class CpuDevelopBackend : RenderBackend {
         out: IntArray,
     ) {
         for (i in 0 until rows + RAW_HALO) {
-            val line = abs(top + i - 10)
+            val line = abs(top + i - 16)
             val reflected = min(line, 2 * height - 2 - line)
             System.arraycopy(raw, reflected * width, out, i * width, width)
         }
@@ -213,6 +213,6 @@ class CpuDevelopBackend : RenderBackend {
 
     private companion object {
         const val VERIFY_SIZE = 64
-        const val RAW_HALO = 20
+        const val RAW_HALO = 32
     }
 }

@@ -201,3 +201,22 @@ Street Mono changed both look and ratio. Long press reassigned GRID to HISTO and
 - The public GitHub request returned 404 for the private repository. Authenticated desktop metadata confirmed the RC4 asset naming and SHA-256 format. Private token entry and authenticated download on Android remain untested.
 - JVM suite passed 53 tests including numeric version, channel, draft and asset validation. Android lint reported 0 errors and 45 warnings.
 - Debug and release builds, ktlint and Detekt passed. R8 emitted Kotlin metadata and rule warnings. The release APK verified with the expected signing certificate (8100d899).
+
+## 2026-12-31 - Camera quality RC6 through RC9
+
+- RC6 restored the updater on the RC5 renderer branch. Public release metadata returned RC4 with the expected APK and digest. No credentials requested.
+- RC7 added foreground location tracking. A059 preference round-trip passed. Physical GNSS accuracy and direction calibration remain unmeasured.
+- RC8 A059 test pair signed locally, including XMP and stds.exif. A 4096 x 3072 DNG stored optics at the root. Added an EXIF directory when absent and corrected JPEG focal-length serialization.
+- RC9 isolated debug, Nothing A059, Android 17. Rejected a shader keyword during the first run (5 of 13 failed), corrected it, then 14/14 instrumented tests passed including both shader paths, CPU comparison, signing, storage and persistence. Lighting-independent synthetic input, no network during the comparison. AC powered, battery 90% at setup, brightness 165, power saver off. Thermal status 0 at setup and 1 after testing. Background load uncontrolled (41% total sampled after). No affinity, power or brightness changes. No scheduling trace recorded, so elapsed times cannot establish a speed ranking.
+- RenderTest.compareShadowNoise, 256 x 192 fixed seed 42, same input and JPEG output quality. Two passes with reversed run order, 6/6 completed. Shadow standard deviation is the population statistic of green codes in a 96 x 160 flat patch. Edge contrast is the mean green difference across a fixed step. Elapsed nanoseconds include rendering and JPEG encoding.
+
+| Level | Elapsed ns | Mean | Shadow SD | Edge |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 30834740 | 67.47565104166667 | 6.6819334966181385 | 118.86875 |
+| Low | 26923854 | 67.6888671875 | 4.842816417349651 | 116.88125 |
+| Medium | 24255156 | 67.80872395833333 | 3.6991696614534293 | 115.575 |
+| Medium | 25514792 | 67.80872395833333 | 3.6991696614534293 | 115.575 |
+| Low | 27864635 | 67.6888671875 | 4.842816417349651 | 116.88125 |
+| Off | 28130469 | 67.47565104166667 | 6.6819334966181385 | 118.86875 |
+
+Low retains more step contrast than Medium. This is a synthetic noise comparison, with no claim of universal sharpness preservation. Repeat Off/Low/Medium and Medium/Low/Off on matched full-resolution captures with per-interval scheduling and thermal traces before drawing performance conclusions.

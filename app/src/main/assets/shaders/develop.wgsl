@@ -1,4 +1,4 @@
-// Band coordinates include a reflected ten-row border uploaded by the host.
+// Band coordinates include a reflected sixteen-row border uploaded by the host.
 @group(0) @binding(0) var<storage,read> raw: array<u32>;
 @group(0) @binding(1) var<storage,read> p: array<f32>;
 @group(0) @binding(2) var<storage,read_write> pixels: array<u32>;
@@ -6,15 +6,45 @@
 fn gain(i:u32,j:u32,c:u32)->f32 {
  return p[40u+4u*(i+j*u32(p[12]))+c];
 }
+fn rawCode(x:i32,y:i32)->f32 {
+ let w=i32(p[0]);
+ let index=u32(min(abs(x),2*w-2-abs(x))+w*y);
+ return f32((raw[index/2u]>>((index%2u)*16u))&65535u);
+}
+
+fn guarded(x:i32,y:i32,black:f32)->f32 {
+ let v=rawCode(x,y);
+ var lo=65535.0;
+ var hi=0.0;
+ var sum=0.0;
+ for(var j=-2;j<=2;j+=2){
+  for(var i=-2;i<=2;i+=2){
+   if(i!=0 || j!=0){
+    let n=rawCode(x+i,y+j);
+    lo=min(lo,n); hi=max(hi,n); sum+=n;
+   }
+  }
+ }
+ let span=p[8]-black;
+ let noise=p[32]*max((sum*0.125-black)/span,0)+p[33];
+ let limit=6*sqrt(max(noise,1e-8))*span;
+ return select(v,sum*0.125,v>hi+limit || v<lo-limit);
+}
+
+fn lumaStrength(variance:f32,src:f32)->f32 {
+ let base=40u+4u*u32(p[12]*p[13]);
+ if(arrayLength(&p)<=base || variance<0.000016){return 0;}
+ return p[base]*(1-smoothstep(0.04,0.25,src));
+}
+
 fn sensorAt(x0:i32,y:i32)->f32 {
  let w=i32(p[0]);
  let x=min(abs(x0),2*w-2-abs(x0));
- let row=y+i32(p[2])-10;
+ let row=y+i32(p[2])-16;
  let s=u32((x&1)+2*(row&1));
  let color=s^u32(p[3]);
  let c=select(color,1u+s/2u,color==1u||color==2u);
- let index=u32(x+w*y);
- let v=f32((raw[index/2u]>>((index%2u)*16u))&65535u);
+ let v=guarded(x,y,p[4u+s]);
  let extent=vec2f(p[12],p[13])-1;
  let uv=clamp((vec2f(f32(x),f32(row))-vec2f(p[14],p[15]))/vec2f(p[16],p[17]),vec2f(0),vec2f(1))*extent;
  let a=vec2u(uv);

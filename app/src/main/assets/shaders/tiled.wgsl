@@ -6,15 +6,17 @@ fn sampleAt(x:i32,y:i32)->f32 {return tile[u32(y*36+x)];}
 fn main(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_id) local:vec3u) {
  // Sample one calibrated site per 16x16 square during the anchor pass.
  let lane=local.y*16u+local.x;
- let ox=i32(id.x-local.x);
- let oy=i32(id.y-local.y);
+ let ox=i32(id.x-local.x)/2-4;
+ let oy=i32(id.y-local.y)/2-4;
  let sampling=p[39]>0;
  let samples=select(1296u,25u,sampling);
  for(var i=lane;i<samples;i+=256u){
   let slot=select(i,8u+i%5u+(8u+i/5u)*36u,sampling);
   let x=ox+i32(slot%36u)-10;
   let y=oy+i32(slot/36u);
-  tile[slot]=sensorAt(min(x,i32(p[0])+9),min(y,i32(p[1])+19));
+  let sx=select(x,i32(id.x-local.x)+i32(slot%36u)-10,sampling);
+  let sy=select(y+6,i32(id.y-local.y)+i32(slot/36u)+6,sampling);
+  tile[slot]=sensorAt(min(sx,i32(p[0])+13),min(sy,i32(p[1])+29));
  }
  workgroupBarrier();
  if(sampling){
@@ -24,6 +26,7 @@ fn main(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_id) lo
   return;
  }
 
+ var residual:array<u32,4>;
  for(var i=lane;i<1024u;i+=256u){
   let tx=i32(i%32u)-8;
   let ty=i32(i/32u)-8;
@@ -32,15 +35,15 @@ fn main(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_id) lo
   let site=u32((x&1)+2*((y+i32(p[2]))&1))^u32(p[3]);
   let rgb=develop(x-ox+10,y-oy+10,site);
   working[i]=dot(rgb,luma);
-  if(tx>=-2 && tx<18 && ty>=-2 && ty<18){
-   lines[u32((ty+2)*20+tx+2)]=rgb.rb-working[i];
-  }
+  residual[i/256u]=pack2x16float(rgb.rb-working[i]);
  }
  workgroupBarrier();
-
+ for(var i=lane;i<1024u;i+=256u){tile[i]=bitcast<f32>(residual[i/256u]);}
+ workgroupBarrier();
  let r=i32(p[37]);
- let i=(local.y+8u)*32u+local.x+8u;
- let restored=restore(i,(local.y+2u)*20u+local.x+2u);
+ let i=(local.y+12u)*32u+local.x+12u;
+ var restored=vec3f(0);
+ if(local.x<8u && local.y<8u){restored=restore(i);}
  workgroupBarrier();
 
  // Guided filter passes inlined in main() so all workgroupBarrier() calls are top-level uniform.
@@ -76,8 +79,9 @@ fn main(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_id) lo
  }
  workgroupBarrier();
 
- if(id.x>=u32(p[0])||id.y>=u32(p[1])){return;}
- let outputIndex=id.y*u32(p[0])+id.x;
- let c=grade(spatial(lane,i,r,restored));
+ let dst=(id-local)/2u+local;
+ if(local.x>=8u || local.y>=8u || dst.x>=u32(p[0]) || dst.y>=u32(p[1])){return;}
+ let outputIndex=dst.y*u32(p[0])+dst.x;
+ let c=grade(spatial(lane+68u,i,r,restored));
  pixels[outputIndex]=pack4x8unorm(vec4f(userGrade(c).bgr,1));
 }

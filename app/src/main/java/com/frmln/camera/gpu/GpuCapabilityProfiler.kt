@@ -37,7 +37,7 @@ object GpuCapabilityProfiler {
             bandRows: Int,
             paramBytes: Long,
         ): Boolean {
-            val rawBytes = width.toLong() * (bandRows + 20L) * 2L
+            val rawBytes = width.toLong() * (bandRows + 32L) * 2L
             val configBytes = paramBytes
             val outputBytes = width.toLong() * bandRows * 4L
             val largest = listOf(rawBytes, configBytes, outputBytes).max()

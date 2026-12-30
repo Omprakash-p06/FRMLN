@@ -139,9 +139,7 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
                 require(active.x + active.width <= width && active.y + active.height <= height)
                 val tier =
                     withContext(gpu) {
-                        val built = com.frmln.camera.ui.Directions.load(context, state.look)
-                        val config = params + FloatArray(6) + built.data
-                        val packed = state.cube?.pack(config, state.mix) ?: config
+                        val packed = gradeSettings(params, r, state)
                         manager.develop(raw, dimensions, active, packed, jpg) { bandFraction ->
                             onProgress(0.28f + bandFraction * 0.56f)
                         }
@@ -162,5 +160,19 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
             dng.delete()
             jpg.delete()
         }
+    }
+
+    @Suppress("MagicNumber")
+    private fun gradeSettings(
+        params: FloatArray,
+        r: CaptureResult,
+        state: CameraUiState,
+    ): FloatArray {
+        val built = com.frmln.camera.ui.Directions.load(context, state.look)
+        val iso = r.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0
+        val header = FloatArray(6)
+        header[0] = state.noiseReduction.level(iso)
+        val config = params + header + built.data
+        return state.cube?.pack(config, state.mix) ?: config
     }
 }

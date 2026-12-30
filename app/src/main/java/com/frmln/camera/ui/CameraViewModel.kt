@@ -146,6 +146,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                             Tool.valueOf(it)
                         }.also { require(it.size == 2 && it.distinct().size == 2) }
                     }.getOrDefault(listOf(Tool.WB, Tool.GRID)),
+                noiseReduction =
+                    com.frmln.camera.gpu.NoiseReduction.entries
+                        .getOrNull(prefs.getInt("noiseReduction", 1)) ?: com.frmln.camera.gpu.NoiseReduction.LOW,
                 geo = locationSettings.enabled,
                 gridEnabled = prefs.getBoolean("grid", false),
                 assists =
@@ -236,6 +239,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         foreground = started
         _uiState.update { it.copy(precisePermission = location.permitted()) }
         location.refresh(started && _uiState.value.geo)
+    }
+
+    fun setNoiseReduction(index: Int) {
+        val level = com.frmln.camera.gpu.NoiseReduction.entries[index]
+        prefs.edit { putInt("noiseReduction", index) }
+        _uiState.update { it.copy(noiseReduction = level) }
     }
 
     fun geo(enabled: Boolean) {

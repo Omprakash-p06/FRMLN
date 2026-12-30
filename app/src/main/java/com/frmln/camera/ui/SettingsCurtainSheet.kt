@@ -37,11 +37,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringArrayResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.frmln.camera.BuildConfig
+import com.frmln.camera.R
 import com.frmln.camera.audio.HapticFeedbackController
 import com.frmln.camera.gpu.GpuState
 import com.frmln.camera.ui.theme.FrmlnColors
@@ -88,16 +91,11 @@ internal fun SettingsCurtainSheet(
             HorizontalHairline()
             LookSectionRow(state.look, accent, vm::setLook)
             HorizontalHairline()
+            NoiseRow(state.noiseReduction.ordinal, accent, vm::setNoiseReduction)
             GeoRow(state.geo, state.precisePermission, vm::geo)
             Choice("User LUT") { vm.panel("LUT") }
             HorizontalHairline()
-            SettingsOptionRow(
-                title = "VOLUME UP",
-                options = VolumeUpFunction.entries.map { it.label },
-                selectedIndex = VolumeUpFunction.entries.indexOf(state.volumeUpFunction),
-                accent = accent,
-                onSelectIndex = { idx -> vm.setVolumeUpFunction(VolumeUpFunction.entries[idx]) },
-            )
+            VolumeRow(state.volumeUpFunction, accent, vm::setVolumeUpFunction)
             HorizontalHairline()
             AccentColorSection(selected = state.accentTheme, onSelect = vm::setAccentTheme)
             HorizontalHairline()
@@ -510,4 +508,34 @@ private fun AppDetails(accent: Color) {
     UpdateRow(accent)
     HorizontalHairline()
     DeveloperCreditFooter(accent = accent)
+}
+
+@Composable
+private fun VolumeRow(
+    selected: VolumeUpFunction,
+    accent: Color,
+    onSelect: (VolumeUpFunction) -> Unit,
+) {
+    SettingsOptionRow(
+        title = stringResource(R.string.volume_action),
+        options = VolumeUpFunction.entries.map { it.label },
+        selectedIndex = VolumeUpFunction.entries.indexOf(selected),
+        accent = accent,
+        onSelectIndex = { idx -> onSelect(VolumeUpFunction.entries[idx]) },
+    )
+}
+
+@Composable
+private fun NoiseRow(
+    selected: Int,
+    accent: Color,
+    onSelect: (Int) -> Unit,
+) {
+    SettingsOptionRow(
+        title = stringResource(R.string.noise_title),
+        options = stringArrayResource(R.array.noise_levels).toList(),
+        selectedIndex = selected,
+        accent = accent,
+        onSelectIndex = onSelect,
+    )
 }

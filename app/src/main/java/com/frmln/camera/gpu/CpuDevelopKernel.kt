@@ -12,8 +12,8 @@ import kotlin.math.sqrt
 
 fun interface RawStripLoader {
     /**
-     * Fills [out] with width * (rows + 20) RAW16 samples covering absolute rows
-     * [top - 10, top + rows + 9], reflecting rows outside [0, height).
+     * Fills [out] with width * (rows + 32) RAW16 samples covering absolute rows
+     * [top - 16, top + rows + 15], reflecting rows outside [0, height).
      */
     fun load(
         top: Int,
@@ -47,6 +47,7 @@ class CpuDevelopKernel(
     private val maxWorkingRows = BAND_ROWS + 2 * MAX_HALO
     private val rawRows = BAND_ROWS + RAW_HALO
     private val rawBuffer = IntArray(width * rawRows)
+    private val corrected = IntArray(rawBuffer.size)
     private val work = FloatArray(maxWorkingRows * width)
     private val lineR = FloatArray(maxWorkingRows * width)
     private val lineB = FloatArray(maxWorkingRows * width)
@@ -64,10 +65,10 @@ class CpuDevelopKernel(
     private val shadeRowBx = IntArray(rawRows)
     private val shadeRowFy = FloatArray(rawRows)
     private val spatialWeights =
-        FloatArray(25) { i ->
-            val dx = i % 5 - 2
-            val dy = i / 5 - 2
-            exp(-(dx * dx + dy * dy) / 4.5).toFloat()
+        FloatArray(49) { i ->
+            val dx = i % 7 - 3
+            val dy = i / 7 - 3
+            exp(-(dx * dx + dy * dy) / 6.0).toFloat()
         }
     private var baseRow = 0
     private var pattern = 0
@@ -94,7 +95,7 @@ class CpuDevelopKernel(
         rows: Int,
     ) {
         for (r in 0 until rows + RAW_HALO) {
-            val ay = top + r - 10
+            val ay = top + r - 16
             val uy = ((ay - params[15]) / params[17]).coerceIn(0f, 1f) * limitY
             val iy = uy.toInt()
             shadeRowIx[r] = iy
@@ -109,6 +110,38 @@ class CpuDevelopKernel(
         c: Int,
     ): Float = params[40 + 4 * (i + j * cols) + c]
 
+    private fun loadGuarded(
+        top: Int,
+        rows: Int,
+    ) {
+        raw.load(top, rows, rawBuffer)
+        for (y in 2 until rows + RAW_HALO - 2) {
+            for (x in 0 until width) {
+                val i = y * width + x
+                val site = (x and 1) + 2 * ((y + top) and 1)
+                var lo = 65535
+                var hi = 0
+                var sum = 0
+                for (dy in -2..2 step 2) {
+                    for (dx in -2..2 step 2) {
+                        if (dx == 0 && dy == 0) continue
+                        val ax = abs(x + dx)
+                        val sample = rawBuffer[(y + dy) * width + min(ax, 2 * width - 2 - ax)]
+                        sum += sample
+                        lo = min(lo, sample)
+                        hi = max(hi, sample)
+                    }
+                }
+                val black = params[4 + site]
+                val span = params[8] - black
+                val noise = params[32] * max((sum / 8f - black) / span, 0f) + params[33]
+                val limit = 6 * sqrt(max(noise, 1e-8f)) * span
+                val v = rawBuffer[i]
+                corrected[i] = if (v > hi + limit || v < lo - limit) (sum + 4) / 8 else v
+            }
+        }
+    }
+
     private fun sensorAt(
         x0: Int,
         ay: Int,
@@ -119,7 +152,7 @@ class CpuDevelopKernel(
         val s = (x and 1) + 2 * (ay and 1)
         val color = s xor pattern
         val c = if (color == 1 || color == 2) 1 + (s ushr 1) else color
-        val v = rawBuffer[r * width + x].toFloat()
+        val v = corrected[r * width + x].toFloat()
         val ix = shadeColIx[x]
         val bx = shadeColBx[x]
         val fx = shadeColFx[x]
@@ -224,8 +257,8 @@ class CpuDevelopKernel(
         var top = 0
         while (top < height) {
             val rows = min(BAND_ROWS, height - top)
-            raw.load(top, rows, rawBuffer)
-            baseRow = top - 10
+            loadGuarded(top, rows)
+            baseRow = top - 16
             prepareRowShading(top, rows)
             var offset = 0
             while (offset < rows) {
@@ -251,10 +284,10 @@ class CpuDevelopKernel(
         out: IntArray,
     ) {
         val r = params[37].roundToInt().coerceIn(1, 4)
-        val halo = max(2, 2 * r)
+        val halo = MAX_HALO
         val wRows = rows + 2 * halo
-        raw.load(top, rows, rawBuffer)
-        baseRow = top - 10
+        loadGuarded(top, rows)
+        baseRow = top - 16
         prepareRowShading(top, rows)
         computeWorking(top, wRows, halo)
         computeLogMeans(wRows, r)
@@ -353,6 +386,48 @@ class CpuDevelopKernel(
         }
     }
 
+    private fun restore(
+        index: Int,
+        x: Int,
+        src: Float,
+        variance: Float,
+    ): Float {
+        var red = lineR[index]
+        var blue = lineB[index]
+        var correction = 0f
+        var coverage = 0f
+        for (pass in 0..1) {
+            val stride = if (pass == 0) 1 else 6
+            val radius = if (pass == 0) 3 else 2
+            var sumR = 0f
+            var sumB = 0f
+            var norm = 0f
+            for (dy in -radius..radius) {
+                for (dx in -radius..radius) {
+                    val ni = index - x + dy * stride * width + (x + dx * stride).coerceIn(0, width - 1)
+                    val d = work[ni] - src
+                    val spatial = spatialWeights[(dy + 3) * 7 + dx + 3]
+                    val weight = spatial * exp(-d * d / (128f * variance))
+                    sumR += weight * lineR[ni]
+                    sumB += weight * lineB[ni]
+                    norm += weight
+                    if (pass == 0 && abs(dx) <= 2 && abs(dy) <= 2) {
+                        val w = spatial * exp(-d * d / (4f * variance))
+                        correction += w * d
+                        coverage += w
+                    }
+                }
+            }
+            val blend = min(0.85f, (if (pass == 0) 22f else 15f) * sqrt(variance))
+            red += (sumR / norm - red) * blend
+            blue += (sumB / norm - blue) * blend
+        }
+        rgb[0] = red
+        rgb[2] = blue
+        val level = params.getOrNull(40 + 4 * cols * params[13].toInt()) ?: 0f
+        return src + noiseStrength(level, variance, src) * correction / coverage
+    }
+
     private fun shadeRow(
         iy: Int,
         r: Int,
@@ -367,27 +442,10 @@ class CpuDevelopKernel(
             val index = iy * width + x
             val src = work[index]
             val variance = max(1e-8f, params[32] * max(src, 0f) + params[33])
-            var sumR = 0f
-            var sumB = 0f
-            var norm = 0f
-            var weightIndex = 0
-            for (dy in -2..2) {
-                val rowBase = (iy + dy) * width
-                for (dx in -2..2) {
-                    val nx = (x + dx).coerceIn(0, width - 1)
-                    val ni = rowBase + nx
-                    val d = work[ni] - src
-                    val weight =
-                        spatialWeights[weightIndex++] * exp((-d * d / (128f * variance)).toDouble()).toFloat()
-                    sumR += weight * lineR[ni]
-                    sumB += weight * lineB[ni]
-                    norm += weight
-                }
-            }
-            val blend = min(0.85f, 8f * sqrt(variance))
-            val rbR = lineR[index] * (1f - blend) + (sumR / norm) * blend
-            val rbB = lineB[index] * (1f - blend) + (sumB / norm) * blend
-            val solved = -(rbR * LUMA_R + rbB * LUMA_B) / LUMA_G + src
+            val lum = restore(index, x, src, variance)
+            val rbR = rgb[0]
+            val rbB = rgb[2]
+            val solved = -(rbR * LUMA_R + rbB * LUMA_B) / LUMA_G + lum
             var meanA = 0f
             var meanB = 0f
             for (dy in -r..r) {
@@ -400,11 +458,11 @@ class CpuDevelopKernel(
             val v = logBuf[index]
             val q = meanA * v + meanB
             val delta =
-                0.25f * roll(max(p35 - q, 0f), p35 - p34) -
+                smoothstep(0f, 0.015f, src) * 0.25f * roll(max(p35 - q, 0f), p35 - p34) -
                     0.5f * roll(max(q - p35, 0f), p36 - p35) +
                     0.15f * (v - q)
             val factor = 2.0.pow(delta.toDouble()).toFloat()
-            out[outBase + x] = gradeAndPack((rbR + src) * factor, solved * factor, (rbB + src) * factor)
+            out[outBase + x] = gradeAndPack((rbR + lum) * factor, solved * factor, (rbB + lum) * factor)
         }
     }
 
@@ -559,8 +617,8 @@ class CpuDevelopKernel(
 
     companion object {
         const val BAND_ROWS = 32
-        private const val RAW_HALO = 20
-        private const val MAX_HALO = 8
+        private const val RAW_HALO = 32
+        private const val MAX_HALO = 12
         private const val ANCHOR_STEP = 16
         private const val DIRECTION_SIZE = 33
         private const val LUMA_R = 0.288040238f

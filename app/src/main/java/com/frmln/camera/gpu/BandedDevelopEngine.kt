@@ -232,7 +232,7 @@ class BandedDevelopEngine(
     private fun bytes(n: Int) = ByteBuffer.allocateDirect(n).order(ByteOrder.LITTLE_ENDIAN)
 
     private inner class Bands(val width: Int, var params: FloatArray, val bandRows: Int) : AutoCloseable {
-        val input = bytes(width * (bandRows + 20) * 2)
+        val input = bytes(width * (bandRows + 32) * 2)
         private var uploaded = false
 
         fun matches(
@@ -256,7 +256,7 @@ class BandedDevelopEngine(
         private val scratch =
             if (portable) {
                 listOf(
-                    buffer(BufferUsage.Storage or BufferUsage.CopySrc, width * (bandRows + 16) * 16),
+                    buffer(BufferUsage.Storage or BufferUsage.CopySrc, width * (bandRows + 24) * 16),
                     buffer(BufferUsage.Storage, (width + 8) * (bandRows + 8) * 24),
                 )
             } else {
@@ -285,14 +285,14 @@ class BandedDevelopEngine(
             height: Int,
         ) {
             input.clear()
-            if (y >= 10 && y + count + 10 <= height) {
-                io.seek((y - 10) * width * 2L)
-                input.limit((count + 20) * width * 2)
+            if (y >= 16 && y + count + 16 <= height) {
+                io.seek((y - 16) * width * 2L)
+                input.limit((count + 32) * width * 2)
                 while (input.hasRemaining())check(io.channel.read(input) > 0)
                 return
             }
-            repeat(count + 20) { index ->
-                val line = abs(y + index - 10)
+            repeat(count + 32) { index ->
+                val line = abs(y + index - 16)
                 io.seek(min(line, 2 * height - 2 - line) * width * 2L)
                 io.readFully(row)
                 input.put(row)
@@ -333,9 +333,16 @@ class BandedDevelopEngine(
             val count = if (sampling) 1 else pipelines.size
             for (stage in 0 until count) {
                 val x = if (sampling) (width + 15) / 16 else width + if (stage == 1) 8 else 0
-                val y = if (sampling) (rows + 15) / 16 else rows + 16 - stage * 8
-                val dispatchX = if (portable) (x + 7) / 8 else (width + 15) / 16
-                val dispatchY = if (portable) (y + 7) / 8 else (rows + 15) / 16
+                val y = if (sampling) (rows + 15) / 16 else rows + if (stage == 0) 24 else 16 - stage * 8
+                val dispatchX = if (!portable && sampling) (width + 15) / 16 else (x + 7) / 8
+                val dispatchY =
+                    if (portable) {
+                        (y + 7) / 8
+                    } else if (sampling) {
+                        (rows + 15) / 16
+                    } else {
+                        (rows + 7) / 8
+                    }
                 encoder.beginComputePass().use {
                     it.setPipeline(pipelines[stage])
                     it.setBindGroup(0, groups[stage])
@@ -445,8 +452,8 @@ class BandedDevelopEngine(
     ) {
         val shorts = bands.input.asShortBuffer()
         shorts.clear()
-        for (r in 0 until bands.bandRows + 20) {
-            val rawRow = y + r - 10
+        for (r in 0 until bands.bandRows + 32) {
+            val rawRow = y + r - 16
             val line = abs(rawRow)
             val reflected = min(line, 2 * height - 2 - line)
             for (x in 0 until bands.width) {

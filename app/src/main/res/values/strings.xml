@@ -10,4 +10,11 @@
     <string name="location_off">Save photo location ? Off</string>
     <string name="location_on">Save photo location ? Precise</string>
     <string name="location_paused">Location paused ? Precise access needed</string>
+    <string name="volume_action">VOLUME UP BUTTON</string>
+    <string name="noise_title">LOW-LIGHT NOISE REDUCTION ? JPG</string>
+    <string-array name="noise_levels">
+        <item>Off</item>
+        <item>Low</item>
+        <item>Medium</item>
+    </string-array>
 </resources>

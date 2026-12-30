@@ -149,6 +149,7 @@ data class CameraUiState(
     val focusDisplay: String = "AUTO",
     val c2paStatus: C2paBadgeStatus = C2paBadgeStatus.UNSIGNED,
     val precisePermission: Boolean = false,
+    val noiseReduction: com.frmln.camera.gpu.NoiseReduction = com.frmln.camera.gpu.NoiseReduction.LOW,
     val geo: Boolean = false,
     val gps: android.location.Location? = null,
     val cube: Cube? = null,
