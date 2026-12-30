@@ -89,17 +89,19 @@ internal fun SettingsCurtainSheet(
             HorizontalHairline()
             FormatSection(selected = state.captureFormat, accent = accent, onSelect = vm::setCaptureFormat)
             HorizontalHairline()
-            LookSectionRow(state.look, accent, vm::setLook)
-            HorizontalHairline()
-            NoiseRow(state.noiseReduction.ordinal, accent, vm::setNoiseReduction)
+            if (state.captureFormat == CaptureFormat.RAW_JPG) {
+                LookSectionRow(state.look, accent, vm::setLook)
+                HorizontalHairline()
+                NoiseRow(state.noiseReduction.ordinal, accent, vm::setNoiseReduction)
+            }
             GeoRow(state.geo, state.precisePermission, vm::geo)
-            Choice("User LUT") { vm.panel("LUT") }
-            HorizontalHairline()
-            VolumeRow(state.volumeUpFunction, accent, vm::setVolumeUpFunction)
-            HorizontalHairline()
-            AccentColorSection(selected = state.accentTheme, onSelect = vm::setAccentTheme)
-            HorizontalHairline()
-            GpuRendererRow(state.gpuState, accent, vm::retestGpu)
+            AdvancedControls(
+                state,
+                onLut = { vm.panel("LUT") },
+                onVolume = vm::setVolumeUpFunction,
+                onAccent = vm::setAccentTheme,
+                onRetest = vm::retestGpu,
+            )
             HorizontalHairline()
             AppDetails(accent)
         }
@@ -270,8 +272,8 @@ private fun FormatSection(
             horizontalArrangement = Arrangement.spacedBy(28.dp),
         ) {
             FormatOption(
-                title = "FRMLN",
-                subtitle = "DNG + JPG",
+                title = stringResource(R.string.photo_pair),
+                subtitle = stringResource(R.string.pair_detail),
                 isSelected = selected == CaptureFormat.RAW_JPG,
                 accent = accent,
                 onClick = {
@@ -280,8 +282,8 @@ private fun FormatSection(
                 },
             )
             FormatOption(
-                title = "FRMLN",
-                subtitle = "RAW ONLY",
+                title = stringResource(R.string.photo_raw),
+                subtitle = "DNG",
                 isSelected = selected == CaptureFormat.RAW_ONLY,
                 accent = accent,
                 onClick = {
@@ -328,8 +330,8 @@ private fun LookSectionRow(
     onSelect: (LookId) -> Unit,
 ) {
     SettingsOptionRow(
-        title = "JPG GRADE",
-        options = LookId.entries.map { it.label },
+        title = stringResource(R.string.jpeg_style),
+        options = stringArrayResource(R.array.look_names).toList(),
         selectedIndex = LookId.entries.indexOf(selected),
         accent = accent,
         onSelectIndex = { idx -> onSelect(LookId.entries[idx]) },
@@ -394,7 +396,10 @@ private fun GpuRendererRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column {
-            Text(text = "GPU RENDERER", style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextSecondary))
+            Text(
+                text = stringResource(R.string.processing),
+                style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextSecondary),
+            )
             Spacer(modifier = Modifier.height(5.dp))
             Text(
                 text = detail,
@@ -538,4 +543,31 @@ private fun NoiseRow(
         accent = accent,
         onSelectIndex = onSelect,
     )
+}
+
+@Composable
+private fun AdvancedControls(
+    state: CameraUiState,
+    onLut: () -> Unit,
+    onVolume: (VolumeUpFunction) -> Unit,
+    onAccent: (UiAccentTheme) -> Unit,
+    onRetest: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val accent = Color(state.accentTheme.colorArgb)
+    Choice(
+        stringResource(R.string.more_controls),
+        trailing = stringResource(if (expanded) R.string.controls_hide else R.string.controls_show),
+    ) { expanded = !expanded }
+    if (expanded) {
+        if (state.captureFormat == CaptureFormat.RAW_JPG) {
+            Choice(stringResource(R.string.custom_lut), action = onLut)
+        }
+        HorizontalHairline()
+        VolumeRow(state.volumeUpFunction, accent, onVolume)
+        HorizontalHairline()
+        AccentColorSection(selected = state.accentTheme, onSelect = onAccent)
+        HorizontalHairline()
+        GpuRendererRow(state.gpuState, accent, onRetest)
+    }
 }

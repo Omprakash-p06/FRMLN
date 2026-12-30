@@ -220,3 +220,11 @@ Street Mono changed both look and ratio. Long press reassigned GRID to HISTO and
 | Off | 28130469 | 67.47565104166667 | 6.6819334966181385 | 118.86875 |
 
 Low retains more step contrast than Medium. This is a synthetic noise comparison, with no claim of universal sharpness preservation. Repeat Off/Low/Medium and Medium/Low/Off on matched full-resolution captures with per-interval scheduling and thermal traces before drawing performance conclusions.
+
+## 2026-12-31 - RAW viewer and simplified settings, RC10 through RC12
+
+- A059 isolated debug app. Selected RAW on a signed 4096 x 3072 pair. Initial full-frame development took 3140 ms plus 274 ms encoding. After same-site binning the measured development was 750 ms plus 67 ms encoding. These are single observations on different frames, excluding I/O, UI and cache latency.
+- The first thumbnail test exposed a device layout with sensor strips at the TIFF root and RGB in the SubIFD. Updated the reader and writer to detect CFA photometric interpretation. Repeated capture verified 16-bit 4096 x 3072 CFA, 1024 x 768 RGB preview, EXIF lens model, 35 mm equivalent, XMP and stds.exif. Both files signed. The gallery detected C2PA signatures and produced a full-sized combined master. The full-size JPG path logged 3213 ms development and 256 ms encoding, a speed cost that needs more profiling.
+- Exercised RAW only, RAW + JPG, More settings and public release check on A059. A clean signed photo record cannot force a particular third-party attribution label. GPS coordinates were synthetic. Signed JPEG round-trip covered both hemispheres, altitude below sea level, UTC time, DOP, direction, processing method, XMP and software. No physical compass or satellite calibration was performed.
+- RC12 passed all 15 Android tests and 101 JVM tests. The Android tests used a separate app ID. No update was installed over the daily camera. A newer public release was unavailable, so public OTA installation is untested.
+- Final ktlintCheck, detekt, lintDebug, testDebugUnitTest and assembleRelease passed with project-local Gradle cache after missing shared cache metadata. Lint reported 0 errors and 48 warnings. R8 emitted Kotlin metadata and field rule warnings. The RC12 release APK (versionCode 14) verified against the expected signer. APK SHA-256 A1CADED7CC5F14F0448DE76A89166AB07209A563F3F4BC7B0A97582189CFADA7.
