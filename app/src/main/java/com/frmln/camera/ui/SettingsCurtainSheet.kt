@@ -103,7 +103,7 @@ internal fun SettingsCurtainSheet(
             HorizontalHairline()
             GpuRendererRow(state.gpuState, accent, vm::retestGpu)
             HorizontalHairline()
-            DeveloperCreditFooter(accent = accent)
+            AppDetails(accent)
         }
     }
 
@@ -503,4 +503,11 @@ private fun DeviceNameEditDialog(
             }
         },
     )
+}
+
+@Composable
+private fun AppDetails(accent: Color) {
+    UpdateRow(accent)
+    HorizontalHairline()
+    DeveloperCreditFooter(accent = accent)
 }
