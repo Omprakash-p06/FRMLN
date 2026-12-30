@@ -30,7 +30,7 @@ internal class DevelopmentOrchestrator(
         lock.withLock {
             val size = if (edge <= 0) 2048 else minOf(2048, edge)
             val dir = File(context.cacheDir, "dng_previews").apply { mkdirs() }
-            val file = File(dir, ThumbnailCache.key("neutral-v1:$uri", size) + ".jpg")
+            val file = File(dir, ThumbnailCache.key("neutral-v2:$uri", size) + ".jpg")
             val cached = if (file.exists()) BitmapFactory.decodeFile(file.path) else null
             if (cached != null) {
                 file.setLastModified(System.currentTimeMillis())
@@ -62,10 +62,11 @@ internal class DevelopmentOrchestrator(
             val orientation =
                 RandomAccessFile(file, "r").use { io ->
                     val negative = SensorNegative(io)
-                    negative.extract(raw)
+                    val bins = com.frmln.camera.camera.MosaicBins(negative.width, negative.height, edge)
+                    negative.extract(raw, bins)
                     val parameters = negative.parameters()
-                    val crop = negative.region()
-                    val dimensions = negative.width to negative.height
+                    val crop = bins.scale(parameters, negative.region())
+                    val dimensions = bins.columns * 2 to bins.rows * 2
                     withContext(gpu) { manager.develop(raw, dimensions, crop, parameters, jpg) }
                     negative.orientation
                 }

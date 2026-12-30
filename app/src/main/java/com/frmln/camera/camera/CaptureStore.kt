@@ -78,12 +78,14 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         r: CaptureResult,
         dng: File,
         raw: File,
+        thumbnail: android.graphics.Bitmap?,
     ) {
         val c = shot.characteristics
         val orientation = shot.orientation
         val (width, height) = shot.dimensions
         DngCreator(c, r).use { creator ->
             creator.setOrientation(orientation)
+            thumbnail?.let { creator.attachThumbnail(it) }
             shot.state.gps?.let { creator.setLocation(it) }
             dng.outputStream().buffered().use { out ->
                 raw.inputStream().buffered().use { creator.writeInputStream(out, Size(width, height), it, 0) }
@@ -118,11 +120,7 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         val jpg = File(context.cacheDir, "$name.jpg")
         try {
             onProgress(0.08f)
-            writeDng(shot, r, dng, raw)
-            val original = dng.length()
-            runCatching { patchCrop(dng, ratio.longSide, ratio.shortSide, metadata, state.gps) }.onFailure {
-                android.util.Log.w("FRMLN", "No crop hint at $original bytes", it)
-            }
+            prepareNegative(shot, r, dng, raw, metadata)
             onProgress(if (manager == null) 0.65f else 0.22f)
             sign(dng, state, metadata, shot.aebOffset)
             publish(dng, "$name.dng", "image/x-adobe-dng")
@@ -174,5 +172,41 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         header[0] = state.noiseReduction.level(iso)
         val config = params + header + built.data
         return state.cube?.pack(config, state.mix) ?: config
+    }
+
+    private fun prepareNegative(
+        shot: Shot,
+        result: CaptureResult,
+        dng: File,
+        raw: File,
+        metadata: CaptureMetadata,
+    ) {
+        val thumb =
+            runCatching {
+                val p = parameters(shot.characteristics, result, 0, shot.dimensions)
+                neutralThumbnail(raw, shot.dimensions, p)
+            }.onFailure { android.util.Log.w("FRMLN", "Preview skipped", it) }.getOrNull()
+        try {
+            try {
+                writeDng(shot, result, dng, raw, thumb)
+            } catch (failure: IllegalArgumentException) {
+                if (thumb == null) throw failure
+                writeDng(shot, result, dng, raw, null)
+            }
+            runCatching { patchCrop(dng, shot.state, metadata, thumb) }.onFailure {
+                android.util.Log.w("FRMLN", "Optional DNG metadata skipped", it)
+            }
+        } finally {
+            thumb?.recycle()
+        }
+    }
+
+    private fun DngCreator.attachThumbnail(image: android.graphics.Bitmap) {
+        val small = image.fit(DngCreator.MAX_THUMBNAIL_DIMENSION)
+        try {
+            setThumbnail(small)
+        } finally {
+            if (small !== image) small.recycle()
+        }
     }
 }

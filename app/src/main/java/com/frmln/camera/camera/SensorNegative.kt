@@ -12,7 +12,7 @@ import kotlin.math.pow
 /** Reads uncompressed, little-endian RAW16 strips written by the capture pipeline. */
 internal class SensorNegative(private val io: RandomAccessFile) {
     private val root = Directory(io, io.block(0, 8).also { require(it.int == 0x002a4949) }.int)
-    private val raw = root.value(330)?.let { Directory(io, it) } ?: root
+    private val raw = if (root.value(262) == 32803) root else Directory(io, requireNotNull(root.value(330)))
     val width = requireNotNull(raw.value(256))
     val height = requireNotNull(raw.value(257))
     val orientation = root.value(274) ?: 1
@@ -43,20 +43,42 @@ internal class SensorNegative(private val io: RandomAccessFile) {
         }
     }
 
-    fun extract(target: File) {
+    fun extract(
+        target: File,
+        bins: MosaicBins,
+    ) {
         val offsets = requireNotNull(raw.data(273))
         val lengths = requireNotNull(raw.data(279))
         val rows = requireNotNull(raw.value(278))
         require(rows in 1..height)
-        val row = ByteArray(width * 2)
-        target.outputStream().buffered().use { output ->
-            for (start in 0 until height step rows) {
-                val count = minOf(rows, height - start)
-                require(lengths.int == count * row.size)
+        var line = 0
+
+        fun readRow(row: ByteArray) {
+            if (line % rows == 0) {
+                require(lengths.int == minOf(rows, height - line) * row.size)
                 io.seek(offsets.int.toLong())
-                repeat(count) {
-                    io.readFully(row)
+            }
+            io.readFully(row)
+            line++
+        }
+        target.outputStream().buffered().use { output ->
+            if (bins.step == 1) {
+                val row = ByteArray(width * 2)
+                repeat(height) {
+                    readRow(row)
                     output.write(row)
+                }
+            } else {
+                val pair = little(8 * bins.columns)
+                bins.reduce(::readRow) { _, cells ->
+                    pair.clear()
+                    for (i in 0..1) {
+                        for (x in 0 until bins.columns) {
+                            val j = 4 * x + i * 2
+                            pair.putShort(cells[j].toShort()).putShort(cells[j + 1].toShort())
+                        }
+                    }
+                    output.write(pair.array())
                 }
             }
         }
