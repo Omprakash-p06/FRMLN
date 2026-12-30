@@ -7,4 +7,7 @@
     <string name="permission_not_now">Not now</string>
     <string name="raw_unsupported_banner">RAW capture is not supported on this device</string>
     <string name="gpu_unavailable_chip">GPU unavailable — RAW only</string>
+    <string name="location_off">Save photo location ? Off</string>
+    <string name="location_on">Save photo location ? Precise</string>
+    <string name="location_paused">Location paused ? Precise access needed</string>
 </resources>

@@ -88,7 +88,7 @@ internal fun SettingsCurtainSheet(
             HorizontalHairline()
             LookSectionRow(state.look, accent, vm::setLook)
             HorizontalHairline()
-            GeoRow(vm, state)
+            GeoRow(state.geo, state.precisePermission, vm::geo)
             Choice("User LUT") { vm.panel("LUT") }
             HorizontalHairline()
             SettingsOptionRow(

@@ -26,6 +26,7 @@ import com.frmln.camera.ui.PermissionState
 import com.frmln.camera.ui.PlaceholderHudScreen
 import com.frmln.camera.ui.theme.FrmlnTheme
 
+@Suppress("TooManyFunctions")
 class MainActivity : ComponentActivity() {
     private val viewModel: CameraViewModel by viewModels()
     private val pressedKeys = HashSet<Int>()
@@ -80,8 +81,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        viewModel.locationLifecycle(true)
+    }
+
+    override fun onStop() {
+        viewModel.locationLifecycle(false)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
+        viewModel.locationLifecycle(true)
         viewModel.resumed = true
         hideSystemBars()
         checkAndSyncCameraPermission(requestIfMissing = false)

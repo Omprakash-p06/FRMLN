@@ -136,6 +136,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     var resumed by mutableStateOf(false)
     private val prefs = application.getSharedPreferences("capture", 0)
+    private val locationSettings = com.frmln.camera.location.LocationSettings(prefs)
     private val _uiState =
         MutableStateFlow(
             CameraUiState(
@@ -145,6 +146,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                             Tool.valueOf(it)
                         }.also { require(it.size == 2 && it.distinct().size == 2) }
                     }.getOrDefault(listOf(Tool.WB, Tool.GRID)),
+                geo = locationSettings.enabled,
                 gridEnabled = prefs.getBoolean("grid", false),
                 assists =
                     Tool.entries
@@ -227,18 +229,25 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private val location = com.frmln.camera.camera.LocationProvider(application)
+    private val location = com.frmln.camera.location.LocationTracker(application)
+    private var foreground = false
+
+    fun locationLifecycle(started: Boolean) {
+        foreground = started
+        _uiState.update { it.copy(precisePermission = location.permitted()) }
+        location.refresh(started && _uiState.value.geo)
+    }
 
     fun geo(enabled: Boolean) {
+        locationSettings.enabled = enabled
         _uiState.update { it.copy(geo = enabled) }
-        location.refresh(enabled)
+        locationLifecycle(foreground)
     }
 
     fun attach(texture: SurfaceTexture) {
         activeTexture = texture
         detach(keepTexture = true)
         val state = _uiState.value
-        location.refresh(state.geo)
         if (state.capabilities?.largestRawSize == null) return
         _uiState.update { it.copy(notice = "", captureProgress = 0f, processingProgress = 0f) }
         controller =
@@ -269,7 +278,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun detach(keepTexture: Boolean = false) {
         multiFrame.cancelAll()
         if (!keepTexture) activeTexture = null
-        location.refresh(false)
         controller?.close()
         controller = null
         _uiState.update { it.copy(busy = false) }
@@ -667,7 +675,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             camera.shoot(state.copy(gps = location.fresh()), gpuManager, baseTimestamp, aebOffset)
-            location.refresh(state.geo)
         }
     }
 
