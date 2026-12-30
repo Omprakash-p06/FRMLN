@@ -17,4 +17,5 @@
         <item>Low</item>
         <item>Medium</item>
     </string-array>
+    <string name="preview_unavailable">Preview unavailable</string>
 </resources>

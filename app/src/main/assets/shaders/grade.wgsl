@@ -30,6 +30,10 @@ fn grade(working:vec3f)->vec3f {
  let rgb=vec3f(dot(working,vec3f(2.034075868,-0.727334153,-0.306741715)),
  dot(working,vec3f(-0.228813164,1.23173013,-0.002916965)),
  dot(working,vec3f(-0.008569786,-0.153286654,1.16185644)))*p[28];
+ if(p[27]<0){
+  let linear=saturate(rgb);
+  return select(1.055*pow(linear,vec3f(1/2.4))-0.055,12.92*linear,linear<=vec3f(0.0031308));
+ }
  var y=dot(rgb,vec3f(0.2126729,0.7151522,0.0721749));
  var curve=vec2f(1.24,0.18);
  if(p[27]==2){y=dot(rgb,vec3f(0.34,0.56,0.10));curve=vec2f(1.43,0.16);}

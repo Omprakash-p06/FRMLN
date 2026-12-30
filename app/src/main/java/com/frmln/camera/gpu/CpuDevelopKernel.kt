@@ -461,7 +461,7 @@ class CpuDevelopKernel(
                 smoothstep(0f, 0.015f, src) * 0.25f * roll(max(p35 - q, 0f), p35 - p34) -
                     0.5f * roll(max(q - p35, 0f), p36 - p35) +
                     0.15f * (v - q)
-            val factor = 2.0.pow(delta.toDouble()).toFloat()
+            val factor = if (params[27] < 0f) 1f else 2.0.pow(delta.toDouble()).toFloat()
             out[outBase + x] = gradeAndPack((rbR + lum) * factor, solved * factor, (rbB + lum) * factor)
         }
     }
@@ -480,6 +480,10 @@ class CpuDevelopKernel(
         var r = (2.034075868f * w0 - 0.727334153f * w1 - 0.306741715f * w2) * boost
         var g = (-0.228813164f * w0 + 1.23173013f * w1 - 0.002916965f * w2) * boost
         var b = (-0.008569786f * w0 - 0.153286654f * w1 + 1.16185644f * w2) * boost
+        if (params[27] < 0f) {
+            fun code(c: Float) = (encode(c.coerceIn(0f, 1f)) * 255f).roundToInt()
+            return (255 shl 24) or (code(r) shl 16) or (code(g) shl 8) or code(b)
+        }
         var y = 0.2126729f * r + 0.7151522f * g + 0.0721749f * b
         var cx1 = 1.24f
         var cx2 = 0.18f

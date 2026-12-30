@@ -11,7 +11,7 @@ import android.hardware.camera2.CaptureResult as R
 
 private fun ColorSpaceTransform.rows() = Array(3) { i -> DoubleArray(3) { j -> getElement(j, i).toDouble() } }
 
-private fun kelvin(id: Int?) =
+internal fun kelvin(id: Int?) =
     when (id) {
         3, 17 -> 2856.0
         1, 4, 9, 20 -> 5500.0

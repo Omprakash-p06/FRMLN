@@ -65,6 +65,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             onState = ::reportGpuState,
             log = { android.util.Log.i("FRMLN", it) },
         )
+    internal val development =
+        com.frmln.camera.gpu.DevelopmentOrchestrator(application, gpuManager, webGpuDispatcher.dispatcher)
     private val lifecycleObserver =
         LifecycleEventObserver { _, event ->
             when (event) {

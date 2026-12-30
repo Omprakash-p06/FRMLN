@@ -113,7 +113,7 @@ internal object ThumbnailCache {
     }
 
     /**
-     * Decodes JPEG or 16-bit RAW DNG directly via ImageDecoder with exact aspect-preserving
+     * Decodes JPEG directly via ImageDecoder with exact aspect-preserving
      * target sizing (never MediaStore low-res micro-thumbnails or coarse integer subsampling).
      */
     private fun decodeHighQuality(

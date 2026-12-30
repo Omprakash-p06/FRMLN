@@ -42,14 +42,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +71,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -77,11 +81,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.exifinterface.media.ExifInterface
+import com.frmln.camera.R
 import com.frmln.camera.audio.MechanicalCue
 import com.frmln.camera.camera.CombineProgress
 import com.frmln.camera.camera.CombineResult
 import com.frmln.camera.camera.PhotoCredentials
 import com.frmln.camera.camera.RawJpgCombiner
+import com.frmln.camera.gpu.DevelopmentOrchestrator
 import com.frmln.camera.ui.theme.FrmlnColors
 import com.frmln.camera.ui.theme.FrmlnDimens
 import com.frmln.camera.ui.theme.FrmlnTextStyles
@@ -152,9 +158,24 @@ private fun Context.frames(): List<Frame> {
     }
 }
 
+private val LocalDevelopment = staticCompositionLocalOf<DevelopmentOrchestrator> { error("Missing renderer") }
+
 @Composable
 internal fun FilmRoll(
     vm: CameraViewModel,
+    count: Int,
+    accent: Color = FrmlnColors.AccentOrange,
+    modifier: Modifier = Modifier,
+) {
+    CompositionLocalProvider(LocalDevelopment provides vm.development) {
+        RollContent({ vm.panel() }, { vm.playCue(MechanicalCue.DISCARD) }, count, accent, modifier)
+    }
+}
+
+@Composable
+private fun RollContent(
+    closePanel: () -> Unit,
+    discard: () -> Unit,
     count: Int,
     accent: Color = FrmlnColors.AccentOrange,
     modifier: Modifier = Modifier,
@@ -171,7 +192,7 @@ internal fun FilmRoll(
                 }
     }
     var selected by remember { mutableStateOf<Frame?>(null) }
-    val close = { if (selected != null) selected = null else vm.panel() }
+    val close = { if (selected != null) selected = null else closePanel() }
 
     BackHandler(onBack = close)
 
@@ -220,7 +241,7 @@ internal fun FilmRoll(
                                 check(target in context.frames())
                                 target.files.forEach { check(context.contentResolver.delete(it, null, null) == 1) }
                             }
-                            vm.playCue(MechanicalCue.DISCARD)
+                            discard()
                         }.exceptionOrNull()?.let { "Could not delete all files" }.orEmpty()
                     selected = null
                     revision++
@@ -336,6 +357,7 @@ private fun rememberCombineUiState(
     frame: Frame,
     viewMode: RollViewMode,
 ): CombineUiState {
+    val renderer = LocalDevelopment.current
     val context = LocalContext.current
     var result by remember(frame.stem) { mutableStateOf(RawJpgCombiner.cached(context, frame.stem)) }
     var progress by remember(frame.stem) { mutableStateOf<CombineProgress?>(null) }
@@ -349,7 +371,7 @@ private fun rememberCombineUiState(
             val jpg = frame.jpg ?: return@LaunchedEffect
             val dng = frame.dng ?: return@LaunchedEffect
             runCatching {
-                RawJpgCombiner.combine(context, frame.stem, jpg, dng) { p -> progress = p }
+                RawJpgCombiner.combine(context, frame.stem, jpg, dng, renderer) { p -> progress = p }
             }.onSuccess { combined ->
                 result = combined
                 progress = null
@@ -516,12 +538,13 @@ private fun RollDetailPage(
     } else {
         val uri =
             if (activeMode == RollViewMode.RAW) {
-                pageFrame.dng ?: pageFrame.primaryUri
+                pageFrame.dng ?: return
             } else {
                 pageFrame.primaryUri
             }
         Photo(
             uri = uri,
+            raw = activeMode == RollViewMode.RAW,
             edge = DETAIL_PREVIEW_EDGE,
             allowFullResZoom = true,
             modifier = Modifier.fillMaxSize(),
@@ -887,6 +910,7 @@ private fun CombineShareSection(
     onError: (String) -> Unit,
     onSend: (Uri) -> Unit,
 ) {
+    val renderer = LocalDevelopment.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val label =
@@ -905,7 +929,7 @@ private fun CombineShareSection(
                 onError("")
                 onProgress(CombineProgress(0.05f, "VERIFYING C2PA SIGNATURES"))
                 runCatching {
-                    RawJpgCombiner.combine(context, frame.stem, jpg, dng) { p -> onProgress(p) }
+                    RawJpgCombiner.combine(context, frame.stem, jpg, dng, renderer) { p -> onProgress(p) }
                 }.onSuccess { result ->
                     onReady(result)
                     onProgress(null)
@@ -965,20 +989,13 @@ private fun Photo(
     uri: Uri,
     edge: Int,
     allowFullResZoom: Boolean = false,
+    raw: Boolean = false,
     modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    var scale by remember(uri) { mutableStateOf(1f) }
-    var pan by remember(uri) { mutableStateOf(Offset.Zero) }
-    val requestedEdge = if (allowFullResZoom && scale > 1.45f) FULL_RES_EDGE else edge
-    val cached = remember(uri, requestedEdge) { ThumbnailCache.peek(uri, requestedEdge)?.asImageBitmap() }
-    val image by produceState<ImageBitmap?>(cached, uri, requestedEdge) {
-        if (value == null || (allowFullResZoom && requestedEdge == FULL_RES_EDGE)) {
-            withContext(Dispatchers.IO) {
-                runCatching { ThumbnailCache.read(context, uri, requestedEdge).asImageBitmap() }.getOrNull()
-            }?.let { value = it }
-        }
-    }
+) = key(uri, raw) {
+    var scale by remember { mutableStateOf(1f) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
+    val requestedEdge = if (!raw && allowFullResZoom && scale > 1.45f) FULL_RES_EDGE else edge
+    val (image, failed) = previewImage(uri, requestedEdge, raw)
     val transform =
         rememberTransformableState { zoom, delta, _ ->
             scale = (scale * zoom).coerceIn(1f, 6f)
@@ -1010,7 +1027,13 @@ private fun Photo(
             modifier = zoomable,
             contentScale = if (!allowFullResZoom) ContentScale.Crop else ContentScale.Fit,
         )
-    } ?: Box(modifier.background(FrmlnColors.ModuleSurface))
+    } ?: Box(modifier.background(FrmlnColors.ModuleSurface), contentAlignment = Alignment.Center) {
+        if (failed) {
+            Text(stringResource(R.string.preview_unavailable), color = FrmlnColors.TextSecondary)
+        } else if (allowFullResZoom) {
+            androidx.compose.material3.CircularProgressIndicator(color = FrmlnColors.TextSecondary)
+        }
+    }
 }
 
 private fun readPage(
@@ -1094,7 +1117,12 @@ private fun RollTile(
                 .background(FrmlnColors.ModuleSurface)
                 .clickable(onClick = open),
     ) {
-        Photo(uri = frame.primaryUri, edge = GRID_THUMB_EDGE, modifier = Modifier.fillMaxSize())
+        Photo(
+            uri = frame.primaryUri,
+            raw = frame.jpg == null,
+            edge = GRID_THUMB_EDGE,
+            modifier = Modifier.fillMaxSize(),
+        )
         Row(
             modifier =
                 Modifier
@@ -1119,4 +1147,35 @@ private fun RollTile(
             )
         }
     }
+}
+
+@Composable
+private fun previewImage(
+    uri: Uri,
+    requestedEdge: Int,
+    raw: Boolean,
+): Pair<ImageBitmap?, Boolean> {
+    val context = LocalContext.current
+    val renderer = LocalDevelopment.current
+    val cached = remember { if (raw) null else ThumbnailCache.peek(uri, requestedEdge)?.asImageBitmap() }
+    var failed by remember { mutableStateOf(false) }
+    val image by produceState<ImageBitmap?>(cached, requestedEdge) {
+        if (value == null || requestedEdge == FULL_RES_EDGE) {
+            val bitmap =
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (raw) {
+                            renderer.preview(
+                                uri,
+                                requestedEdge,
+                            )
+                        } else {
+                            ThumbnailCache.read(context, uri, requestedEdge)
+                        }
+                    }.onFailure { android.util.Log.w("FRMLN", "Preview failed", it) }.getOrNull()
+                }
+            if (bitmap != null) value = bitmap.asImageBitmap() else failed = true
+        }
+    }
+    return image to failed
 }

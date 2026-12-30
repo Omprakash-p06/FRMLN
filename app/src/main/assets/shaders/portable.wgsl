@@ -114,6 +114,6 @@ fn finishBand(@builtin(global_invocation_id) id:vec3u) {
  let q=ab.x*v+ab.y;
  let delta=smoothstep(0,0.015,exp2(v))*0.25*roll(max(p[35]-q,0),p[35]-p[34])-0.5*roll(max(q-p[35],0),p[36]-p[35])+0.15*(v-q);
  let rgb=vec3f(readFloat(i+2u),readFloat(i+3u),readFloat(i+4u));
- let c=userGrade(grade(rgb*exp2(delta)));
+ let c=userGrade(grade(rgb*select(exp2(delta),1.0,p[27]<0)));
  pixels[offset(x,y-4)]=pack4x8unorm(vec4f(c.bgr,1));
 }

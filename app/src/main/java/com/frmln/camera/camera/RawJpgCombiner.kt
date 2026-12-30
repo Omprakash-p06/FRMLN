@@ -53,6 +53,10 @@ internal object RawJpgCombiner {
 
     private val COPY_EXIF_TAGS =
         listOf(
+            ExifInterface.TAG_SOFTWARE,
+            ExifInterface.TAG_XMP,
+            ExifInterface.TAG_LENS_MAKE,
+            ExifInterface.TAG_LENS_MODEL,
             ExifInterface.TAG_MAKE,
             ExifInterface.TAG_MODEL,
             ExifInterface.TAG_DATETIME,
@@ -92,7 +96,7 @@ internal object RawJpgCombiner {
             }
         val width = map?.get("width")?.toIntOrNull()
         val height = map?.get("height")?.toIntOrNull()
-        return if (width != null && height != null) {
+        return if (width != null && height != null && map["source"] == "sensor") {
             val matched = map["matched"] == "true"
             val badge = map["badge"].orEmpty().ifBlank { "C2PA SIGNED" }
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target)
@@ -110,11 +114,13 @@ internal object RawJpgCombiner {
         }
     }
 
+    @Suppress("LongParameterList")
     suspend fun combine(
         context: Context,
         stem: String,
         jpgUri: Uri,
         dngUri: Uri,
+        renderer: com.frmln.camera.gpu.DevelopmentOrchestrator,
         onProgress: (CombineProgress) -> Unit,
     ): CombineResult =
         withContext(Dispatchers.Default) {
@@ -151,7 +157,7 @@ internal object RawJpgCombiner {
                 onProgress(CombineProgress(0.32f, "DECODING 16-BIT RAW & JPG"))
                 coroutineContext.ensureActive()
 
-                val rawBitmap = decodeSoftware(context, dngUri, mutable = false)
+                val rawBitmap = renderer.develop(dngTmp, 0)
                 val alignedRaw = alignRawToJpg(rawBitmap, width, height)
                 if (alignedRaw !== rawBitmap) rawBitmap.recycle()
 
@@ -191,7 +197,7 @@ internal object RawJpgCombiner {
                 val meta = File(dir, "${clean}_COMBINED.meta")
                 if (target.exists()) target.delete()
                 check(outTmp.renameTo(target))
-                meta.writeText("width=$width\nheight=$height\nmatched=$signatureMatched\nbadge=$badge\n")
+                meta.writeText("source=sensor\nwidth=$width\nheight=$height\nmatched=$signatureMatched\nbadge=$badge\n")
                 trimCache(dir)
 
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target)

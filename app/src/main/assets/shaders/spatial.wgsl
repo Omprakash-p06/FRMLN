@@ -40,5 +40,5 @@ fn spatial(lane:u32,i:u32,r:i32,restored:vec3f)->vec3f{
  let v=log2(max(working[i],1e-4));
  let q=ab.x*v+ab.y;
  let delta=smoothstep(0,0.015,working[i])*0.25*roll(max(p[35]-q,0),p[35]-p[34])-0.5*roll(max(q-p[35],0),p[36]-p[35])+0.15*(v-q);
- return restored*exp2(delta);
+ return restored*select(exp2(delta),1.0,p[27]<0);
 }
