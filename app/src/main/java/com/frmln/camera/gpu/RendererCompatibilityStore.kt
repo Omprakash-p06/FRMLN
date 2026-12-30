@@ -79,11 +79,14 @@ class RendererCompatibilityStore(
         key: String,
         tier: RendererTier,
         atMs: Long,
+        resetFailures: Boolean = true,
     ) {
         storage.put(recordKey(key), "${tier.name}|$atMs")
         storage.put(KEY_LAST_TIER, tier.name)
-        failureCount = 0
-        storage.put(KEY_FAILURES, "0")
+        if (resetFailures) {
+            failureCount = 0
+            storage.put(KEY_FAILURES, "0")
+        }
         trimRecords()
     }
 

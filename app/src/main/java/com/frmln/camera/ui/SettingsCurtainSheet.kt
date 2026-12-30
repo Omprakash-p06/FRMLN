@@ -1,4 +1,4 @@
-@file:Suppress("MagicNumber")
+@file:Suppress("MagicNumber", "TooManyFunctions")
 
 package com.frmln.camera.ui
 
@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.frmln.camera.BuildConfig
 import com.frmln.camera.audio.HapticFeedbackController
+import com.frmln.camera.gpu.GpuState
 import com.frmln.camera.ui.theme.FrmlnColors
 import com.frmln.camera.ui.theme.FrmlnTextStyles
 import com.frmln.camera.ui.theme.SansFamily
@@ -99,6 +100,8 @@ internal fun SettingsCurtainSheet(
             )
             HorizontalHairline()
             AccentColorSection(selected = state.accentTheme, onSelect = vm::setAccentTheme)
+            HorizontalHairline()
+            GpuRendererRow(state.gpuState, accent, vm::retestGpu)
             HorizontalHairline()
             DeveloperCreditFooter(accent = accent)
         }
@@ -370,6 +373,54 @@ private fun SettingsOptionRow(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun GpuRendererRow(
+    gpu: GpuState,
+    accent: Color,
+    onRetest: () -> Unit,
+) {
+    val view = LocalView.current
+    val detail =
+        when (gpu) {
+            GpuState.Unknown -> "INIT"
+            GpuState.Testing -> "TESTING"
+            is GpuState.Ready -> gpu.detail
+            is GpuState.Unavailable -> "UNAVAILABLE"
+        }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column {
+            Text(text = "GPU RENDERER", style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextSecondary))
+            Spacer(modifier = Modifier.height(5.dp))
+            Text(
+                text = detail,
+                fontFamily = SansFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+                color = FrmlnColors.TextPrimary,
+            )
+        }
+        Text(
+            text = "RETEST",
+            fontFamily = SansFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp,
+            letterSpacing = 1.1.sp,
+            color = accent,
+            modifier =
+                Modifier
+                    .clickable {
+                        HapticFeedbackController.moduleClick(view)
+                        onRetest()
+                    }
+                    .padding(vertical = 6.dp),
+        )
     }
 }
 
