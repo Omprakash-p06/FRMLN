@@ -61,5 +61,6 @@ jobs:
           retention-days: 30
           path: |
             app/build/outputs/apk/release/app-release.apk
+            modules/editor/build/outputs/apk/release/editor-release.apk
             app/build/outputs/bundle/release/app-release.aab
             app/build/outputs/mapping/release/mapping.txt
