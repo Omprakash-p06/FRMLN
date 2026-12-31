@@ -59,8 +59,8 @@ android {
         applicationId = "com.frmln.camera"
         minSdk = 28 // Required by c2pa-android (API 28+) and androidx.webgpu (API 26+)
         targetSdk = 35
-        versionCode = 23
-        versionName = "1.0.0-rc.21"
+        versionCode = 24
+        versionName = "1.0.0-rc.22"
         buildConfigField("String", "UPDATE_FEED", "\"$updateFeed\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {

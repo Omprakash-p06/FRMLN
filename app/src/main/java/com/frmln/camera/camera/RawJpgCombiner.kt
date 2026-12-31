@@ -39,7 +39,7 @@ internal data class CombineResult(
  */
 internal object RawJpgCombiner {
     private const val COMBINED_DIR = "combined"
-    private const val JPEG_QUALITY = 97
+    private const val JPEG_QUALITY = 98
     private const val MAX_CACHE_FILES = 16
     private const val STRIP_ROWS = 128
     private const val DETAIL_STRENGTH = 0.65f

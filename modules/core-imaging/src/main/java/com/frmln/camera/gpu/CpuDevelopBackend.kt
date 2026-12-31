@@ -152,7 +152,7 @@ class CpuDevelopBackend : RenderBackend {
                 }
             }
             val ready = SystemClock.elapsedRealtime()
-            target.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+            target.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, DEVELOP_JPEG_QUALITY, it)) }
             val encoded = SystemClock.elapsedRealtime()
             android.util.Log.i("FRMLN", "cpu develop ms=${ready - started} encode ms=${encoded - ready}")
         } finally {

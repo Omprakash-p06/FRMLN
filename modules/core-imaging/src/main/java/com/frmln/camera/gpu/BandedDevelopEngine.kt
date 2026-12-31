@@ -37,6 +37,9 @@ import java.util.concurrent.locks.LockSupport
 import kotlin.math.abs
 import kotlin.math.min
 
+/** Final deliverable JPEG quality shared by the GPU and CPU capture developers. */
+internal const val DEVELOP_JPEG_QUALITY = 98
+
 @Suppress("MagicNumber", "TooManyFunctions", "TooGenericExceptionCaught")
 class BandedDevelopEngine(
     private val context: Context,
@@ -656,7 +659,7 @@ class BandedDevelopEngine(
                 }
             }
             val ready = android.os.SystemClock.elapsedRealtime()
-            target.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+            target.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, DEVELOP_JPEG_QUALITY, it)) }
             val encoded = android.os.SystemClock.elapsedRealtime()
             android.util.Log.i("FRMLN", "develop ms=" + (ready - started) + " encode ms=" + (encoded - ready))
         } finally {
