@@ -31,6 +31,14 @@ first and controls second.
 7. On every editor tab, place adjustment sliders in the `GridRow` directly above
    the option keys. Rows remain four equal cells with `EmptyCell` fillers where
    needed; no stock sliders or rounded controls.
+8. Keep interactive preview bitmaps at or below `MAX_INTERACTIVE_PIXELS = 16 MP`
+   (64 MB) to stay under the Compose/Canvas hardware draw limit (100 MB) and the
+   device heap budget. Interactive 1.5x/2x inspection renders from the cached
+   1920 px preview source and labels the overlay `UPSCALE`/`PREVIEW`; export
+   (`export = true`) always runs the full-resolution pipeline and reports the
+   actual exported `W×H` on the saved toast. This was added after a 6144x6144
+   interactive bitmap crashed the editor on device (`Canvas: trying to draw too
+   large bitmap`).
 
 ## Consequences
 

@@ -372,9 +372,11 @@ private fun ColumnScope.Workspace(
             val outcome =
                 withContext(processor) {
                     runCatching {
-                        val bitmap = d.pipeline.render(chosen, true, cube)
+                        val bitmap = d.pipeline.render(chosen, true, cube, export = true)
                         try {
-                            ctx.saveEdit(bitmap, d.original, replace, "FRMLN Editor " + BuildConfig.VERSION_NAME)
+                            val label = "${bitmap.width}×${bitmap.height}"
+                            val software = "FRMLN Editor " + BuildConfig.VERSION_NAME
+                            ctx.saveEdit(bitmap, d.original, replace, software) to label
                         } finally {
                             bitmap.recycle()
                         }
@@ -382,7 +384,7 @@ private fun ColumnScope.Workspace(
                 }
             message =
                 if (outcome.isSuccess) {
-                    "Saved to Pictures/FRMLN"
+                    "Saved ${outcome.getOrThrow().second} to Pictures/FRMLN"
                 } else {
                     "Export failed · " + outcome.exceptionOrNull()?.message.orEmpty().take(50)
                 }
@@ -472,7 +474,9 @@ private fun ColumnScope.Workspace(
                     busy -> "EXPORTING…"
                     before -> "ORIGINAL"
                     full && message.isNotBlank() -> "$message · x%.2f".format(zoom)
+                    full && atActual && recipe.factor > 1f -> "1:1 PREVIEW · $dims"
                     full && atActual -> "1:1 · $dims"
+                    full && recipe.factor > 1f -> "UPSCALE ${recipe.factor}x · $dims · x%.2f".format(zoom)
                     full -> "FULL $dims · x%.2f".format(zoom)
                     else -> message
                 },

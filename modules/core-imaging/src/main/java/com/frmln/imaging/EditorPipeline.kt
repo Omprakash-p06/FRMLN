@@ -11,12 +11,22 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.yield
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val ADJUST_YIELD_ROWS = 8
+
+/** Keeps Compose Canvas bitmaps below the 100 MB hardware draw limit and the device heap budget. */
+const val MAX_INTERACTIVE_PIXELS = 16_000_000L
+
+fun interactiveUsesPreviewSource(
+    full: Boolean,
+    export: Boolean,
+    factor: Float,
+) = full && !export && factor > 1f
 
 data class EditorSource(val raw: List<Uri>, val jpg: Uri?, val meta: Caption)
 
@@ -29,25 +39,30 @@ class EditorPipeline(private val ctx: Context, private val session: ImagingSessi
         r: EditRecipe,
         full: Boolean,
         cube: Cube? = null,
+        export: Boolean = false,
     ): Bitmap {
-        val edge = if (full)0 else 1920
+        val interactive = full && !export
+        val previewSource = !full || interactiveUsesPreviewSource(full, export, r.factor)
+        val edge = if (previewSource) 1920 else 0
         val linear =
             if (r.mode == SourceMode.JPG_ONLY) {
-                (if (full)null else jpgPreview)
+                (if (previewSource) jpgPreview else null)
                     ?: DualSourceFusionEngine.jpeg(
                         ThumbnailCache.decodeHighQuality(ctx, requireNotNull(source.jpg), edge),
                     ).also {
-                        if (!full)jpgPreview = it
+                        if (previewSource)jpgPreview = it
                     }
             } else {
-                (if (full)null else preview)
-                    ?: DualSourceFusionEngine.develop(ctx, source.raw, edge).also { if (!full)preview = it }
+                (if (previewSource) preview else null)
+                    ?: DualSourceFusionEngine.develop(ctx, source.raw, edge).also {
+                        if (previewSource)preview = it
+                    }
             }
         val gains =
             if (r.mode == SourceMode.DNG_JPG_FUSED) {
-                (if (full)null else transfer)
+                (if (previewSource) transfer else null)
                     ?: DualSourceFusionEngine.reference(ctx, requireNotNull(source.jpg), linear).also {
-                        if (!full)transfer = it
+                        if (previewSource)transfer = it
                     }
             } else {
                 null
@@ -55,10 +70,22 @@ class EditorPipeline(private val ctx: Context, private val session: ImagingSessi
         val image = adjust(linear, r, gains, cube)
         val cropped = geometry(image, r, linear.turns)
         if (cropped !== image)image.recycle()
-        val output = UpscalerEngine(session).scale(cropped, r.factor, r["Upscale sharpness"] / 100)
-        if (output !== cropped)cropped.recycle()
+        val scaled = UpscalerEngine(session).scale(cropped, r.factor, r["Upscale sharpness"] / 100)
+        if (scaled !== cropped)cropped.recycle()
+        val output = if (interactive) capInteractive(scaled) else scaled
         if (!r.branded)return output
         return BrandingRenderer.render(ctx, output, r.branding, source.meta).also { output.recycle() }
+    }
+
+    private fun capInteractive(bitmap: Bitmap): Bitmap {
+        val pixels = bitmap.width.toLong() * bitmap.height
+        if (pixels <= MAX_INTERACTIVE_PIXELS) return bitmap
+        val scale = kotlin.math.sqrt(MAX_INTERACTIVE_PIXELS.toDouble() / pixels)
+        val w = max(1, (bitmap.width * scale).roundToInt())
+        val h = max(1, (bitmap.height * scale).roundToInt())
+        val capped = Bitmap.createScaledBitmap(bitmap, w, h, true)
+        if (capped !== bitmap) bitmap.recycle()
+        return capped
     }
 
     private fun geometry(
