@@ -27,4 +27,11 @@ class RecipeTest {
             )
         assertEquals(recipe, EditRecipe.parse(recipe.json()))
     }
+
+    @Test
+    fun legacyDotTechWatermarkParsesAsMonoPro() {
+        val recipe = EditRecipe()
+        val legacy = recipe.json().replace("\"MONO_PRO\"", "\"DOT_TECH\"")
+        assertEquals(recipe.branding, EditRecipe.parse(legacy).branding)
+    }
 }

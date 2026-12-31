@@ -41,7 +41,9 @@ data class EditRecipe(
                 j.getDouble("scale").toFloat(),
                 j.getBoolean("frame"),
                 BrandingConfig(
-                    BrandingTemplate.valueOf(j.getString("template")), WatermarkFontStyle.valueOf(j.getString("type")),
+                    BrandingTemplate.valueOf(j.getString("template")),
+                    runCatching { WatermarkFontStyle.valueOf(j.getString("type")) }
+                        .getOrDefault(WatermarkFontStyle.MONO_PRO),
                     j.getBoolean(
                         "exif",
                     ),

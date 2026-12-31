@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.frmln.camera.ui.theme.DeckKey
+import com.frmln.camera.ui.theme.EmptyCell
 import com.frmln.camera.ui.theme.GridRow
 import java.io.File
 import java.security.MessageDigest
@@ -33,11 +34,9 @@ fun Studio(
         DeckKey("Mono pro", active = b.fontStyle == WatermarkFontStyle.MONO_PRO) {
             update(b.copy(fontStyle = WatermarkFontStyle.MONO_PRO))
         }
-        DeckKey("Dot tech", active = b.fontStyle == WatermarkFontStyle.DOT_TECH) {
-            update(b.copy(fontStyle = WatermarkFontStyle.DOT_TECH))
-        }
         DeckKey("Accent dot", active = b.showAccentDot) { update(b.copy(showAccentDot = !b.showAccentDot)) }
         DeckKey("Signature", active = writing || b.customSignature.isNotBlank()) { writing = !writing }
+        EmptyCell()
     }
     GridRow {
         DeckKey("Optics", active = b.showExif) { update(b.copy(showExif = !b.showExif)) }

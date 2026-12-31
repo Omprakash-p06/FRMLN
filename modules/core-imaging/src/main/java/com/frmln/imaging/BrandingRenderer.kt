@@ -14,7 +14,7 @@ import androidx.exifinterface.media.ExifInterface as Exif
 
 enum class BrandingTemplate { SPEC_LIGHT, SPEC_DARK, FILM_SHEET, MINIMAL_OVERLAY }
 
-enum class WatermarkFontStyle { MONO_PRO, DOT_TECH }
+enum class WatermarkFontStyle { MONO_PRO }
 
 enum class OverlayInk { LIGHT_INK, DARK_INK }
 
@@ -103,48 +103,6 @@ fun mat(
 }
 
 object BrandingRenderer {
-    private val masks =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".toList().zip(
-            listOf(
-                "0E11111F111111",
-                "1E11111E11111E",
-                "0F10101010100F",
-                "1E11111111111E",
-                "1F10101E10101F",
-                "1F10101E101010",
-                "0F10101711110F",
-                "1111111F111111",
-                "0E04040404040E",
-                "0702020212120C",
-                "11121418141211",
-                "1010101010101F",
-                "111B1515111111",
-                "11191513111111",
-                "0E11111111110E",
-                "1E11111E101010",
-                "0E11111115120D",
-                "1E11111E141211",
-                "0F10100E01011E",
-                "1F040404040404",
-                "1111111111110E",
-                "11111111110A04",
-                "11111115151B11",
-                "11110A040A1111",
-                "11110A04040404",
-                "1F01020408101F",
-                "0E11131519110E",
-                "040C040404040E",
-                "0E11010204081F",
-                "1E01010E01011E",
-                "02060A121F0202",
-                "1F10101E01011E",
-                "0E10101E11110E",
-                "1F010204080808",
-                "0E11110E11110E",
-                "0E11110F01010E",
-            ),
-        ).toMap()
-
     fun render(
         context: Context,
         photo: Bitmap,
@@ -198,30 +156,6 @@ object BrandingRenderer {
             return p.measureText(s)
         }
 
-        fun dots(
-            s: String,
-            x: Float,
-            y: Float,
-            u: Float,
-        ): Float {
-            p.color = ink
-            s.forEachIndexed { index, ch ->
-                masks[ch]?.chunked(2)?.forEachIndexed { row, hex ->
-                    val bits = hex.toInt(16)
-                    repeat(5) {
-                        if (bits and (16 shr it) != 0) {
-                            canvas.drawCircle(
-                                x + (index * 6.4f + it) * u,
-                                y - (6 - row) * u,
-                                .39f * u,
-                                p,
-                            )
-                        }
-                    }
-                }
-            }
-            return s.length * 6.4f * u
-        }
         if (overlay && b.scrim) {
             p.shader =
                 LinearGradient(
@@ -263,8 +197,7 @@ object BrandingRenderer {
             canvas.drawCircle(left + 22.5f, y - 8.5f, 6f, p)
             left += 65
         }
-        val tech = b.fontStyle == WatermarkFontStyle.DOT_TECH
-        val width = if (tech)dots("FRMLN", left, y, 5.6f) else line("FRMLN", left, y, 40f, 240f, brand = true)
+        val width = line("FRMLN", left, y, 40f, 240f, brand = true)
         if (b.showAccentDot) {
             p.color = accent
             canvas.drawCircle(left + width + 6, y - 6, 6f, p)
@@ -285,15 +218,7 @@ object BrandingRenderer {
         line(detail, left, second, 22f, w * .45f - left - 14, color = gray)
         line(date, right, second, 22f, w * .53f - pad, true, gray)
         if (b.showExif && data.optics.isNotBlank()) {
-            val focal = data.optics.substringBefore("  ")
-            if (tech && focal.endsWith("MM")) {
-                val rest = data.optics.substringAfter("  ", "")
-                val badge = focal.length * 25.6f
-                val len = line(rest, right, y, 27f, w * .53f - pad - badge - 16, true)
-                dots(focal, right - len - badge - 12, y, 4f)
-            } else {
-                line(data.optics, right, y, 27f, w * .53f - pad, true)
-            }
+            line(data.optics, right, y, 27f, w * .53f - pad, true)
         }
         if (!film && !overlay && (date.isNotBlank() || b.showExif && data.optics.isNotBlank())) {
             p.color = if (dark)0xff2a2d34.toInt() else 0xffe2e4e8.toInt()
