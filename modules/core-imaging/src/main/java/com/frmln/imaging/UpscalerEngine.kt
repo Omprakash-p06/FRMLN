@@ -49,6 +49,9 @@ class UpscalerEngine(private val session: ImagingSession) : Upscaler {
     }
 }
 
+private const val UPSCALE_YIELD_ROWS = 16
+private const val UPSCALE_YIELD_MS = 1L
+
 object CpuUpscalerFallback {
     private fun kernel(x: Double): Double {
         val a = abs(x) * PI
@@ -111,6 +114,9 @@ object CpuUpscalerFallback {
                 row[x] = color
             }
             out.setPixels(row, 0, out.width, 0, y, out.width, 1)
+            if (y and (UPSCALE_YIELD_ROWS - 1) == UPSCALE_YIELD_ROWS - 1 && y + 1 < out.height) {
+                android.os.SystemClock.sleep(UPSCALE_YIELD_MS)
+            }
         }
     }
 }

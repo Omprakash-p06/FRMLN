@@ -16,6 +16,8 @@ import kotlin.math.min
  * Bounded CPU fallback renderer. Processes 32-row strips with a fixed workspace and the same
  * calibration, demosaic, spatial, grade, LUT and JPEG pipeline as the GPU backends.
  */
+private const val CPU_BAND_YIELD_MS = 1L
+
 class CpuDevelopBackend : RenderBackend {
     override val portable: Boolean = true
     override val capabilities: GpuCapabilityProfiler.Capabilities =
@@ -149,6 +151,7 @@ class CpuDevelopBackend : RenderBackend {
                     bitmap.setPixels(colors, 0, crop.width, 0, top, crop.width, count)
                     onBandProgress(((top + count).toFloat() / crop.height).coerceIn(0f, 1f))
                     top += count
+                    if (top < crop.height) SystemClock.sleep(CPU_BAND_YIELD_MS)
                 }
             }
             val ready = SystemClock.elapsedRealtime()
@@ -189,6 +192,7 @@ class CpuDevelopBackend : RenderBackend {
             val strip = IntArray(width * CpuDevelopKernel.BAND_ROWS)
             for (top in 0 until height step CpuDevelopKernel.BAND_ROWS) {
                 kernel.renderStrip(top, min(height - top, CpuDevelopKernel.BAND_ROWS), strip)
+                if (top + CpuDevelopKernel.BAND_ROWS < height) SystemClock.sleep(CPU_BAND_YIELD_MS)
             }
         }
     }

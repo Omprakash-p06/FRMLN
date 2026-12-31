@@ -8,12 +8,15 @@ import com.frmln.camera.ui.Cube
 import com.frmln.camera.ui.ThumbnailCache
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.yield
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+private const val ADJUST_YIELD_ROWS = 8
 
 data class EditorSource(val raw: List<Uri>, val jpg: Uri?, val meta: Caption)
 
@@ -147,6 +150,7 @@ class EditorPipeline(private val ctx: Context, private val session: ImagingSessi
 
         fun y(i: Int) = .2126f * v[i] + .7152f * v[i + 1] + .0722f * v[i + 2]
         for (row in 0 until h) {
+            if ((row and (ADJUST_YIELD_ROWS - 1)) == 0) yield()
             currentCoroutineContext().ensureActive()
             for (x in 0 until w) {
                 val i = (row * w + x) * 3
