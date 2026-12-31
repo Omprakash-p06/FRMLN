@@ -392,6 +392,8 @@ class CpuDevelopKernel(
         src: Float,
         variance: Float,
     ): Float {
+        val level = params.getOrNull(40 + 4 * cols * params[13].toInt()) ?: 0f
+        val strength = noiseStrength(level, variance, src)
         var red = lineR[index]
         var blue = lineB[index]
         var correction = 0f
@@ -412,20 +414,21 @@ class CpuDevelopKernel(
                     sumB += weight * lineB[ni]
                     norm += weight
                     if (pass == 0 && abs(dx) <= 2 && abs(dy) <= 2) {
-                        val w = spatial * exp(-d * d / (4f * variance))
+                        val w = spatial * exp(-d * d / (6f * max(variance, 0.000045f)))
                         correction += w * d
                         coverage += w
                     }
                 }
             }
-            val blend = min(0.85f, (if (pass == 0) 22f else 15f) * sqrt(variance))
+            val baseline = min(0.85f, (if (pass == 0) 22f else 15f) * sqrt(variance))
+            val target = if (pass == 0) 0.98f else 0.65f
+            val blend = baseline + max(0f, target - baseline) * strength
             red += (sumR / norm - red) * blend
             blue += (sumB / norm - blue) * blend
         }
         rgb[0] = red
         rgb[2] = blue
-        val level = params.getOrNull(40 + 4 * cols * params[13].toInt()) ?: 0f
-        return src + noiseStrength(level, variance, src) * correction / coverage
+        return src + strength * correction / coverage
     }
 
     private fun shadeRow(
@@ -471,15 +474,33 @@ class CpuDevelopKernel(
         h: Float,
     ): Float = v * v / (max(h, 0.25f) + v)
 
+    var linearSink: ((Int, Float, Float, Float) -> Unit)? = null
+    private var linearIndex = 0
+
     private fun gradeAndPack(
         w0: Float,
         w1: Float,
         w2: Float,
     ): Int {
         val boost = params[28]
-        var r = (2.034075868f * w0 - 0.727334153f * w1 - 0.306741715f * w2) * boost
-        var g = (-0.228813164f * w0 + 1.23173013f * w1 - 0.002916965f * w2) * boost
-        var b = (-0.008569786f * w0 - 0.153286654f * w1 + 1.16185644f * w2) * boost
+        val r = (2.034075868f * w0 - 0.727334153f * w1 - 0.306741715f * w2) * boost
+        val g = (-0.228813164f * w0 + 1.23173013f * w1 - 0.002916965f * w2) * boost
+        val b = (-0.008569786f * w0 - 0.153286654f * w1 + 1.16185644f * w2) * boost
+        linearSink?.let {
+            it(linearIndex++, r, g, b)
+            return 0
+        }
+        return gradeLinear(r, g, b)
+    }
+
+    fun gradeLinear(
+        red: Float,
+        green: Float,
+        blue: Float,
+    ): Int {
+        var r = red
+        var g = green
+        var b = blue
         if (params[27] < 0f) {
             fun code(c: Float) = (encode(c.coerceIn(0f, 1f)) * 255f).roundToInt()
             return (255 shl 24) or (code(r) shl 16) or (code(g) shl 8) or code(b)

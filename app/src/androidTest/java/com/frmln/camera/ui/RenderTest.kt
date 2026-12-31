@@ -315,6 +315,7 @@ class RenderTest {
         try {
             BandedDevelopEngine(context, false).use { gpu ->
                 gpu.verify()
+                val noise = mutableMapOf<Float, Double>()
                 for (k in listOf(0f, 0.45f, 0.75f, 0.75f, 0.45f, 0f)) {
                     val p = renderParams(0)
                     p[33] = 0.000144f
@@ -335,7 +336,10 @@ class RenderTest {
                     bitmap.recycle()
                     Log.i("FRMLN", "shadow k=$k ns=$ns mean=$mean sd=$sd edge=$edge")
                     check(edge > 30 && sd > 0)
+                    noise[k] = sd
                 }
+                check(noise.getValue(0f) > noise.getValue(0.45f))
+                check(noise.getValue(0.45f) > noise.getValue(0.75f))
             }
         } finally {
             raw.delete()

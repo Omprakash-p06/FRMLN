@@ -32,7 +32,10 @@ sealed interface GpuState {
 class WebGpuDispatcher : AutoCloseable {
     private val executor =
         ScheduledThreadPoolExecutor(1) { runnable ->
-            Thread(runnable, WEBGPU_THREAD_NAME).apply { isDaemon = true }
+            Thread({
+                runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+                runnable.run()
+            }, WEBGPU_THREAD_NAME).apply { isDaemon = true }
         }.apply { removeOnCancelPolicy = true }
 
     @OptIn(ExperimentalCoroutinesApi::class)

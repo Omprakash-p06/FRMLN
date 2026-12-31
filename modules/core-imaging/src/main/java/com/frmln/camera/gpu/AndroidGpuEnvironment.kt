@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
 
-
 /** Android implementation of the GPU manager environment seam. */
 @Suppress("MagicNumber")
 class AndroidGpuEnvironment(private val context: Context) : GpuEnvironment {

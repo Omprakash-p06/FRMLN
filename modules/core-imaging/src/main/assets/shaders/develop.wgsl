@@ -33,8 +33,14 @@ fn guarded(x:i32,y:i32,black:f32)->f32 {
 
 fn lumaStrength(variance:f32,src:f32)->f32 {
  let base=40u+4u*u32(p[12]*p[13]);
- if(arrayLength(&p)<=base || variance<0.000016){return 0;}
- return p[base]*(1-smoothstep(0.04,0.25,src));
+ if(arrayLength(&p)<=base){return 0;}
+ return p[base]*clamp(variance/0.000016,0.65,1.0)*(1-0.65*smoothstep(0.08,0.80,src));
+}
+
+fn chromaBlend(passIndex:i32,variance:f32,strength:f32)->f32 {
+ let baseline=min(0.85,select(22.0,15.0,passIndex==1)*sqrt(variance));
+ let targetBlend=select(0.98,0.65,passIndex==1);
+ return baseline+max(0.0,targetBlend-baseline)*strength;
 }
 
 fn sensorAt(x0:i32,y:i32)->f32 {

@@ -90,6 +90,17 @@ object FrmlnTextStyles {
             color = FrmlnColors.TextSecondary,
         )
 
+    val BodyLarge =
+        TextStyle(
+            fontFamily = SansFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 16.sp,
+            lineHeight = 24.sp,
+            letterSpacing = 0.04.em,
+            fontFeatureSettings = TABULAR_NUMERALS,
+            color = FrmlnColors.TextSecondary,
+        )
+
     val Wordmark =
         TextStyle(
             fontFamily = SansFamily,
@@ -107,5 +118,6 @@ val FrmlnTypography =
         titleMedium = FrmlnTextStyles.TileValue,
         labelLarge = FrmlnTextStyles.PillLabel,
         labelSmall = FrmlnTextStyles.MicroLabel,
+        bodyLarge = FrmlnTextStyles.BodyLarge,
         bodySmall = FrmlnTextStyles.Telemetry,
     )

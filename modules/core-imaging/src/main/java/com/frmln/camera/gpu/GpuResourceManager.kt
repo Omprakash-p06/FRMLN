@@ -44,6 +44,23 @@ class GpuResourceManager(
     private var closed = false
 
     /** Synchronous GPU-thread entry point that probes the preferred renderer. */
+    fun upscale(
+        source: android.graphics.Bitmap,
+        target: android.graphics.Bitmap,
+        strength: Float,
+    ): Boolean {
+        start()
+        val current = backend as? BandedDevelopEngine ?: return false
+        val plan =
+            MemoryBudgetPlanner.plan(
+                target.width, target.height, current.portable, 32L, environment.memorySnapshot(), 128,
+            ) ?: return false
+        return runCatching {
+            current.upscale(source, target, plan.rows, strength)
+            true
+        }.onFailure { android.util.Log.w("FRMLN", "Upscale fallback", it) }.getOrDefault(false)
+    }
+
     fun start() {
         if (closed) return
         if (backend != null || cpuBackend != null) return

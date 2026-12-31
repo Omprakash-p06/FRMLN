@@ -22,12 +22,12 @@ fn restore(i:u32)->vec3f{
     let w=spatialWeight*exp(-d*d/(128*variance));
     sum+=w*residualAt(j); norm+=w;
     if(scaleIndex==0 && abs(x)<=2 && abs(y)<=2){
-     let lw=spatialWeight*exp(-d*d/(4*variance));
+     let lw=spatialWeight*exp(-d*d/(6*max(variance,0.000045)));
      dySum+=lw*d; coverage+=lw;
     }
    }
   }
-  rb=mix(rb,sum/norm,min(0.85,select(22.0,15.0,scaleIndex==1)*sqrt(variance)));
+  rb=mix(rb,sum/norm,chromaBlend(scaleIndex,variance,lumaStrength(variance,src)));
  }
  let lum=src+lumaStrength(variance,src)*dySum/coverage;
  return vec3f(rb.x,-dot(rb,luma.rb)/luma.g,rb.y)+lum;

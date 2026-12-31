@@ -39,7 +39,7 @@ import kotlin.math.min
 
 @Suppress("MagicNumber", "TooManyFunctions", "TooGenericExceptionCaught")
 class BandedDevelopEngine(
-    context: Context,
+    private val context: Context,
     override val portable: Boolean = false,
     private val onDeviceLost: (String) -> Unit = {},
 ) : RenderBackend {
@@ -230,6 +230,91 @@ class BandedDevelopEngine(
     ) = device.createBuffer(GPUBufferDescriptor.Builder(flags, n.toLong()).build())
 
     private fun bytes(n: Int) = ByteBuffer.allocateDirect(n).order(ByteOrder.LITTLE_ENDIAN)
+
+    fun upscale(
+        source: Bitmap,
+        target: Bitmap,
+        rows: Int,
+        strength: Float,
+    ) = checked {
+        val w = target.width
+        val h = target.height
+        val sw = source.width
+        val sh = source.height
+        val resources = java.util.ArrayDeque<AutoCloseable>()
+
+        fun <T : AutoCloseable> T.keep(): T = apply { resources.push(this) }
+        try {
+            val input = buffer(BufferUsage.Storage or BufferUsage.CopyDst, sw * (rows + 10) * 4).keep()
+            val cfg = buffer(BufferUsage.Storage or BufferUsage.CopyDst, 32).keep()
+            val scratch = buffer(BufferUsage.Storage, w * (rows + 2) * 16).keep()
+            val output = buffer(BufferUsage.Storage or BufferUsage.CopySrc, w * rows * 4).keep()
+            val result = buffer(BufferUsage.MapRead or BufferUsage.CopyDst, w * rows * 4).keep()
+            val chain = listOf(input, scratch, output)
+            val passes =
+                listOf("upscale_easu", "upscale_rcas").mapIndexed { i, name ->
+                    val code = context.assets.open("shaders/$name.wgsl").bufferedReader().use { it.readText() }
+                    val module =
+                        device.createShaderModule(
+                            GPUShaderModuleDescriptor.Builder().setShaderSourceWGSL(GPUShaderSourceWGSL(code)).build(),
+                        ).keep()
+                    val pipe =
+                        device.createComputePipeline(
+                            GPUComputePipelineDescriptor.Builder(
+                                GPUComputeState.Builder(module).setEntryPoint("main").build(),
+                            ).build(),
+                        ).keep()
+                    val layout = pipe.getBindGroupLayout(0).keep()
+                    val bindings =
+                        listOfNotNull(chain[i], cfg, chain[i + 1], input.takeIf { i == 1 }).mapIndexed {
+                                index,
+                                b,
+                            ->
+                            GPUBindGroupEntry.Builder(index).setBuffer(b).build()
+                        }.toTypedArray()
+                    val descriptor = GPUBindGroupDescriptor.Builder(layout).setEntries(bindings).build()
+                    pipe to device.createBindGroup(descriptor).keep()
+                }
+            val host = bytes(sw * (rows + 10) * 4)
+            val header = bytes(32)
+            val pixels = IntArray(maxOf(sw * (rows + 10), w * rows))
+            for (top in 0 until h step rows) {
+                val count = min(rows, h - top)
+                val start = maxOf(0, (top.toLong() * sh / h).toInt() - 4)
+                val loaded = min(sh - start, rows + 10)
+                source.getPixels(pixels, 0, sw, 0, start, sw, loaded)
+                host.asIntBuffer().put(pixels, 0, sw * loaded)
+                header.asIntBuffer().put(intArrayOf(sw, sh, w, h, start, top, count, strength.toRawBits()))
+                queue.writeBuffer(input, 0, host)
+                queue.writeBuffer(cfg, 0, header)
+                val length = w * count * 4L
+                device.createCommandEncoder().use { encoder ->
+                    passes.forEachIndexed { i, pair ->
+                        encoder.beginComputePass().use { pass ->
+                            pass.setPipeline(pair.first)
+                            pass.setBindGroup(0, pair.second)
+                            pass.dispatchWorkgroups((w + 7) / 8, (count + 7 + if (i == 0)2 else 0) / 8)
+                            pass.end()
+                        }
+                    }
+                    encoder.copyBufferToBuffer(output, 0, result, 0, length)
+                    encoder.finish().use { queue.submit(arrayOf(it)) }
+                }
+                waitFor<Unit> { result.mapAsync(MapMode.Read, 0, length, direct, it) }
+                try {
+                    result.getConstMappedRange(
+                        0,
+                        length,
+                    ).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(pixels, 0, w * count)
+                } finally {
+                    result.unmap()
+                }
+                target.setPixels(pixels, 0, w, 0, top, w, count)
+            }
+        } finally {
+            while (resources.isNotEmpty())resources.pop().close()
+        }
+    }
 
     private inner class Bands(val width: Int, var params: FloatArray, val bandRows: Int) : AutoCloseable {
         val input = bytes(width * (bandRows + 32) * 2)

@@ -59,4 +59,3 @@ fun kelvin(id: Int?) =
         23 -> 5003.0
         else -> 6500.0
     }
-

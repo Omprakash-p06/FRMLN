@@ -162,6 +162,37 @@ class CpuDevelopBackend : RenderBackend {
 
     override fun close() = Unit
 
+    fun linear(
+        file: File,
+        width: Int,
+        height: Int,
+        params: FloatArray,
+        accept: (Int, Float, Float, Float) -> Unit,
+    ) {
+        RandomAccessFile(file, "r").use { io ->
+            val rowBytes = ByteArray(width * 2)
+            val kernel =
+                CpuDevelopKernel(
+                    width,
+                    height,
+                    params,
+                    RawStripLoader {
+                            top,
+                            rows,
+                            out,
+                        ->
+                        loadRows(io, width, height, top, rows, rowBytes, out)
+                    },
+                )
+            kernel.prepareAnchors()
+            kernel.linearSink = accept
+            val strip = IntArray(width * CpuDevelopKernel.BAND_ROWS)
+            for (top in 0 until height step CpuDevelopKernel.BAND_ROWS) {
+                kernel.renderStrip(top, min(height - top, CpuDevelopKernel.BAND_ROWS), strip)
+            }
+        }
+    }
+
     private fun loadRows(
         io: RandomAccessFile,
         width: Int,

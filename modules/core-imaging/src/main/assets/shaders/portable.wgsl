@@ -75,12 +75,12 @@ fn filterBand(@builtin(global_invocation_id) id:vec3u) {
      sum+=w*(vec3f(readFloat(i),readFloat(i+1u),readFloat(i+2u))-v);
      norm+=w;
      if(scaleIndex==0 && abs(dx)<=2 && abs(dy)<=2){
-      let lw=sw*exp(-d*d/(4*noise));
+      let lw=sw*exp(-d*d/(6*max(noise,0.000045)));
       dySum+=lw*d;coverage+=lw;
      }
     }
    }
-   chroma=mix(chroma,sum/norm,min(0.85,select(22.0,15.0,scaleIndex==1)*sqrt(noise)));
+   chroma=mix(chroma,sum/norm,chromaBlend(scaleIndex,noise,lumaStrength(noise,lum)));
   }
  }
  let rgb=chroma+lum+lumaStrength(noise,lum)*dySum/max(1,coverage);
