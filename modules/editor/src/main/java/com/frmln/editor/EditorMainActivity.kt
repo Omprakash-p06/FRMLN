@@ -11,6 +11,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -34,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -43,16 +49,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.frmln.camera.ui.Cube
 import com.frmln.camera.ui.CubeLutParser
@@ -82,6 +93,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 private val defaultTools = listOf("Source", "Light", "Color", "Detail", "Crop", "Look", "Upscale", "Frame")
 
@@ -288,7 +300,11 @@ private fun ColumnScope.Workspace(
     var recipe by remember { mutableStateOf(history.value) }
     var draft by remember { mutableStateOf(recipe) }
     var before by remember { mutableStateOf(false) }
-    var loupe by remember { mutableStateOf(false) }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
+    var box by remember { mutableStateOf(IntSize.Zero) }
+    var full by remember { mutableStateOf(false) }
+    var pendingActual by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var cube by remember { mutableStateOf<Cube?>(null) }
     val scope = rememberCoroutineScope()
@@ -319,20 +335,33 @@ private fun ColumnScope.Workspace(
     val current =
         if (before) {
             d.initial
-        } else if (loupe) {
+        } else if (full) {
             recipe
         } else {
             draft
         }
     var picture by remember { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(current, cube, loupe) {
+    LaunchedEffect(current, cube, full, before) {
         if (!before)delay(90)
         message = "Rendering…"
-        val result = withContext(processor) { runCatching { d.pipeline.render(current, loupe, cube) } }
-        result.getOrNull()?.let { picture = it }
+        val wantFull = full && !before
+        val result = withContext(processor) { runCatching { d.pipeline.render(current, wantFull, cube) } }
+        result.getOrNull()?.let { bitmap ->
+            picture = bitmap
+            if (wantFull && pendingActual) {
+                zoom = oneToOneZoom(bitmap.width, bitmap.height, box)
+                pan = Offset.Zero
+                pendingActual = false
+            }
+        }
+        if (result.isFailure && pendingActual) pendingActual = false
         message =
             if (result.isFailure) "Preview failed · " + result.exceptionOrNull()?.message.orEmpty().take(50) else ""
     }
+    val atActual =
+        full && !before && box.width > 0 && picture?.let { bmp ->
+            abs(zoom - oneToOneZoom(bmp.width, bmp.height, box)) < ONE_TO_ONE_TOLERANCE
+        } == true
 
     fun save(replace: Boolean) {
         if (busy)return
@@ -366,11 +395,13 @@ private fun ColumnScope.Workspace(
         if (saving) closeSave() else expanded = false
     }
     Box(
-        Modifier.weight(1f).fillMaxWidth().instrumentCell()
+        Modifier.weight(1f).fillMaxWidth().instrumentCell().clipToBounds()
             .pointerInput(Unit) {
                 detectVerticalDragGestures { change, dy ->
-                    change.consume()
-                    if (kotlin.math.abs(dy) > 1.dp.toPx()) expanded = dy > 0
+                    if (zoom <= 1f) {
+                        change.consume()
+                        if (abs(dy) > 1.dp.toPx()) expanded = dy > 0
+                    }
                 }
             }
             .pointerInput(Unit) {
@@ -387,21 +418,61 @@ private fun ColumnScope.Workspace(
                         }
                     },
                 )
+            }
+            .onSizeChanged { box = it }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        val multi = event.changes.count { it.pressed } > 1
+                        val src = picture
+                        if (src != null && box.width > 0 && box.height > 0 && (multi || zoom > 1f)) {
+                            val factor = if (multi) event.calculateZoom() else 1f
+                            val panChange = event.calculatePan()
+                            if (factor != 1f || panChange != Offset.Zero) {
+                                val next = (zoom * factor).coerceIn(1f, MAX_ZOOM)
+                                val applied = next / zoom
+                                val centre = Offset(box.width / 2f, box.height / 2f)
+                                val around = event.calculateCentroid(useCurrent = false) - centre
+                                val moved = around + panChange - (around - pan) * applied
+                                zoom = next
+                                pan = if (next <= 1f) Offset.Zero else clampPan(moved, src.width, src.height, box, next)
+                                val wantFull = next > MIN_FULL_ZOOM
+                                if (wantFull != full) {
+                                    full = wantFull
+                                    if (!wantFull) pendingActual = false
+                                }
+                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
             },
     ) {
-        picture?.let {
+        picture?.let { bitmap ->
             Image(
-                it.asImageBitmap(),
-                "Photo preview",
-                Modifier.fillMaxSize(),
-                contentScale = if (loupe) ContentScale.None else ContentScale.Fit,
+                bitmap.asImageBitmap(),
+                contentDescription = "Photo preview",
+                modifier =
+                    Modifier.fillMaxSize().graphicsLayer {
+                        scaleX = if (before) 1f else zoom
+                        scaleY = if (before) 1f else zoom
+                        translationX = if (before) 0f else pan.x
+                        translationY = if (before) 0f else pan.y
+                    },
+                contentScale = ContentScale.Fit,
             )
         }
-        if (busy || before || message.isNotBlank()) {
+        if (busy || before || full || message.isNotBlank()) {
+            val dims = picture?.let { "${it.width}×${it.height}" }.orEmpty()
             Text(
                 when {
-                    busy -> "Exporting..."
+                    busy -> "EXPORTING…"
                     before -> "ORIGINAL"
+                    full && message.isNotBlank() -> "$message · x%.2f".format(zoom)
+                    full && atActual -> "1:1 · $dims"
+                    full -> "FULL $dims · x%.2f".format(zoom)
                     else -> message
                 },
                 modifier = Modifier.align(Alignment.BottomStart).background(FrmlnColors.DeepBlack).padding(6.dp),
@@ -427,7 +498,17 @@ private fun ColumnScope.Workspace(
         GridRow {
             DeckKey("Undo") { set(history.undo()) }
             DeckKey("Redo") { set(history.redo()) }
-            DeckKey(if (loupe) "Fit" else "1:1", active = loupe) { loupe = !loupe }
+            DeckKey(if (full || pendingActual) "Fit" else "1:1", active = atActual) {
+                if (full || pendingActual) {
+                    full = false
+                    pendingActual = false
+                    zoom = 1f
+                    pan = Offset.Zero
+                } else {
+                    full = true
+                    pendingActual = true
+                }
+            }
             DeckKey("Reset") { apply(d.initial) }
         }
         ToolMatrix(tab) { tab = it }
