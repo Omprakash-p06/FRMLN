@@ -1171,9 +1171,17 @@ private fun previewImage(
 internal fun editorIntent(
     primary: Uri,
     files: List<Uri>,
-): android.content.Intent =
-    android.content.Intent("com.frmln.editor.action.EDIT_PHOTO").apply {
-        setClassName("com.frmln.editor", "com.frmln.editor.EditorMainActivity")
+    context: Context? = null,
+): android.content.Intent {
+    val base =
+        if (context != null) {
+            android.content.Intent(context, com.frmln.editor.EditorMainActivity::class.java)
+        } else {
+            android.content.Intent("com.frmln.editor.action.EDIT_PHOTO").apply {
+                setClassName("com.frmln.camera", "com.frmln.editor.EditorMainActivity")
+            }
+        }
+    return base.apply {
         data = primary
         clipData =
             android.content.ClipData.newRawUri("Source", primary).apply {
@@ -1181,30 +1189,15 @@ internal fun editorIntent(
             }
         addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
+}
 
 private fun launchEditor(
     context: Context,
     frame: Frame,
     accent: Color,
 ) {
-    val intent = editorIntent(frame.primaryUri, frame.files).putExtra(EXTRA_ACCENT, accent.toArgb())
-    try {
-        context.startActivity(intent)
-    } catch (_: android.content.ActivityNotFoundException) {
-        android.app.AlertDialog.Builder(context, android.R.style.Theme_Material_Dialog_Alert).setTitle("FRMLN Editor")
-            .setMessage("Install the editor to adjust this photograph.")
-            .setPositiveButton(
-                "Download FRMLN Editor",
-            ) { _, _ ->
-                context.startActivity(
-                    android.content.Intent(
-                        android.content.Intent.ACTION_VIEW,
-                        Uri.parse("https://github.com/Omprakash-p06/frmln/releases"),
-                    ),
-                )
-            }
-            .setNegativeButton("Cancel", null).show()
-    }
+    val intent = editorIntent(frame.primaryUri, frame.files, context).putExtra(EXTRA_ACCENT, accent.toArgb())
+    context.startActivity(intent)
 }
 
 @Composable

@@ -197,11 +197,7 @@ object BrandingRenderer {
             canvas.drawCircle(left + 22.5f, y - 8.5f, 6f, p)
             left += 65
         }
-        val width = line("FRMLN", left, y, 40f, 240f, brand = true)
-        if (b.showAccentDot) {
-            p.color = accent
-            canvas.drawCircle(left + width + 6, y - 6, 6f, p)
-        }
+        line("FRMLN", left, y, 40f, 240f, brand = true)
         val detail =
             listOf(
                 b.customSignature.take(28),

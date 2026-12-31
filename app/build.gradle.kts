@@ -59,8 +59,8 @@ android {
         applicationId = "com.frmln.camera"
         minSdk = 28 // Required by c2pa-android (API 28+) and androidx.webgpu (API 26+)
         targetSdk = 35
-        versionCode = 27
-        versionName = "1.0.0-rc.25"
+        versionCode = 28
+        versionName = "1.0.0"
         buildConfigField("String", "UPDATE_FEED", "\"$updateFeed\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -133,6 +133,7 @@ detekt {
 
 dependencies {
     implementation(project(":modules:core-imaging"))
+    implementation(project(":modules:editor"))
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

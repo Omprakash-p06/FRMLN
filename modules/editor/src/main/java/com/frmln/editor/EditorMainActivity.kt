@@ -234,7 +234,7 @@ class EditorMainActivity : ComponentActivity() {
 private val processor =
     Executors.newSingleThreadExecutor { r ->
         Thread({
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT)
             r.run()
         }, "editor")
     }.asCoroutineDispatcher()
@@ -341,12 +341,17 @@ private fun ColumnScope.Workspace(
         } else {
             draft
         }
+    val scrubbing = !full && !before && draft != recipe
     var picture by remember { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(current, cube, full, before) {
-        if (!before)delay(90)
-        message = "Rendering…"
+        if (!before && !full) delay(if (scrubbing) 12 else 35)
+        if (!scrubbing) message = "Rendering…"
         val wantFull = full && !before
-        val result = withContext(processor) { runCatching { d.pipeline.render(current, wantFull, cube) } }
+        val edge = if (scrubbing) 640 else 1920
+        val result =
+            withContext(processor) {
+                runCatching { d.pipeline.render(current, wantFull, cube, previewEdge = edge, skipUpscale = scrubbing) }
+            }
         result.getOrNull()?.let { bitmap ->
             picture = bitmap
             if (wantFull && pendingActual) {
@@ -359,10 +364,13 @@ private fun ColumnScope.Workspace(
         message =
             if (result.isFailure) "Preview failed · " + result.exceptionOrNull()?.message.orEmpty().take(50) else ""
     }
-    val atActual =
-        full && !before && box.width > 0 && picture?.let { bmp ->
-            abs(zoom - oneToOneZoom(bmp.width, bmp.height, box)) < ONE_TO_ONE_TOLERANCE
-        } == true
+    val atActual by remember(full, before, box, picture, zoom) {
+        androidx.compose.runtime.derivedStateOf {
+            full && !before && box.width > 0 && picture?.let { bmp ->
+                abs(zoom - oneToOneZoom(bmp.width, bmp.height, box)) < ONE_TO_ONE_TOLERANCE
+            } == true
+        }
+    }
 
     fun save(replace: Boolean) {
         if (busy)return
@@ -375,7 +383,11 @@ private fun ColumnScope.Workspace(
                         val bitmap = d.pipeline.render(chosen, true, cube, export = true)
                         try {
                             val label = "${bitmap.width}×${bitmap.height}"
-                            val software = "FRMLN Editor " + BuildConfig.VERSION_NAME
+                            val version =
+                                runCatching {
+                                    ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
+                                }.getOrNull() ?: "1.0.0"
+                            val software = "FRMLN Editor $version"
                             ctx.saveEdit(bitmap, d.original, replace, software) to label
                         } finally {
                             bitmap.recycle()
@@ -453,9 +465,10 @@ private fun ColumnScope.Workspace(
                 }
             },
     ) {
-        picture?.let { bitmap ->
+        val imageBitmap = remember(picture) { picture?.asImageBitmap() }
+        imageBitmap?.let { bmp ->
             Image(
-                bitmap.asImageBitmap(),
+                bmp,
                 contentDescription = "Photo preview",
                 modifier =
                     Modifier.fillMaxSize().graphicsLayer {
@@ -500,23 +513,6 @@ private fun ColumnScope.Workspace(
             }
         }
     } else if (!expanded) {
-        GridRow {
-            DeckKey("Undo") { set(history.undo()) }
-            DeckKey("Redo") { set(history.redo()) }
-            DeckKey(if (full || pendingActual) "Fit" else "1:1", active = atActual) {
-                if (full || pendingActual) {
-                    full = false
-                    pendingActual = false
-                    zoom = 1f
-                    pan = Offset.Zero
-                } else {
-                    full = true
-                    pendingActual = true
-                }
-            }
-            DeckKey("Reset") { apply(d.initial) }
-        }
-        ToolMatrix(tab) { tab = it }
         val scroll = key(tab) { rememberScrollState() }
         val cap = (LocalConfiguration.current.screenHeightDp.dp * .30f).coerceAtLeast(CellHeight)
         Column(Modifier.fillMaxWidth().heightIn(max = cap).verticalScroll(scroll)) {
@@ -665,6 +661,23 @@ private fun ColumnScope.Workspace(
                     if (recipe.branded) Studio(recipe.branding) { apply(recipe.copy(branding = it)) }
                 }
             }
+        }
+        ToolMatrix(tab) { tab = it }
+        GridRow {
+            DeckKey("Undo") { set(history.undo()) }
+            DeckKey("Redo") { set(history.redo()) }
+            DeckKey(if (full || pendingActual) "Fit" else "1:1", active = atActual) {
+                if (full || pendingActual) {
+                    full = false
+                    pendingActual = false
+                    zoom = 1f
+                    pan = Offset.Zero
+                } else {
+                    full = true
+                    pendingActual = true
+                }
+            }
+            DeckKey("Reset") { apply(d.initial) }
         }
     }
 }

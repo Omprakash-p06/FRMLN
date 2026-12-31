@@ -34,8 +34,8 @@ fun Studio(
         DeckKey("Mono pro", active = b.fontStyle == WatermarkFontStyle.MONO_PRO) {
             update(b.copy(fontStyle = WatermarkFontStyle.MONO_PRO))
         }
-        DeckKey("Accent dot", active = b.showAccentDot) { update(b.copy(showAccentDot = !b.showAccentDot)) }
         DeckKey("Signature", active = writing || b.customSignature.isNotBlank()) { writing = !writing }
+        EmptyCell()
         EmptyCell()
     }
     GridRow {

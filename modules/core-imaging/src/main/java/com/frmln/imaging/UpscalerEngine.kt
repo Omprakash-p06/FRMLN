@@ -71,30 +71,29 @@ object CpuUpscalerFallback {
     ) {
         val w = input.width
         val h = input.height
-        val row = IntArray(out.width)
+        val ow = out.width
+        val oh = out.height
+        val resampled = IntArray(ow * oh)
         val strip = IntArray(w * 6)
         val coeff =
-            Array(out.width) { x ->
-                val u = (x + .5) * w / out.width - .5
+            Array(ow) { x ->
+                val u = (x + .5) * w / ow - .5
                 DoubleArray(6) { kernel(it - 2 - (u - floor(u))) }
             }
-        for (y in 0 until out.height) {
-            val v = (y + .5) * h / out.height - .5
+        for (y in 0 until oh) {
+            val v = (y + .5) * h / oh - .5
             val iy = floor(v).toInt()
             val vertical = DoubleArray(6) { kernel(it - 2 - (v - iy)) }
             repeat(6) { input.getPixels(strip, it * w, w, 0, (iy + it - 2).coerceIn(0, h - 1), w, 1) }
-            for (x in row.indices) {
-                val u = (x + .5) * w / out.width - .5
+            for (x in 0 until ow) {
+                val u = (x + .5) * w / ow - .5
                 val ix = floor(u).toInt()
-                val fx = u - ix
-                val fy = v - iy
                 var color = -16777216
                 for (shift in 0..16 step 8) {
                     var sum = 0.0
                     var weight = 0.0
                     var lo = 255
                     var hi = 0
-                    var base = 0.0
                     for (j in 0..5)for (i in 0..5) {
                         val value = (strip[j * w + (ix + i - 2).coerceIn(0, w - 1)] ushr shift) and 255
                         val k = vertical[j] * coeff[x][i]
@@ -103,18 +102,50 @@ object CpuUpscalerFallback {
                         if (i in 2..3 && j in 2..3) {
                             lo = min(lo, value)
                             hi = max(hi, value)
-                            base += value * (if (i == 2) 1 - fx else fx) * (if (j == 2) 1 - fy else fy)
                         }
                     }
-                    val mix = sum / weight
-                    val gate = ((hi - lo - 4) / 20.0).coerceIn(0.0, 1.0)
-                    val channel = (mix + amount * gate * (mix - base)).roundToInt().coerceIn(lo, hi)
+                    val channel = (sum / weight).roundToInt().coerceIn(lo, hi)
+                    color = color or (channel shl shift)
+                }
+                resampled[y * ow + x] = color
+            }
+            if (y and (UPSCALE_YIELD_ROWS - 1) == UPSCALE_YIELD_ROWS - 1 && y + 1 < oh) {
+                android.os.SystemClock.sleep(UPSCALE_YIELD_MS)
+            }
+        }
+        val row = IntArray(ow)
+        val gain = 0.35 + 1.15 * amount
+        for (y in 0 until oh) {
+            val ym = max(0, y - 1)
+            val yp = min(oh - 1, y + 1)
+            for (x in 0 until ow) {
+                val xm = max(0, x - 1)
+                val xp = min(ow - 1, x + 1)
+                val c = resampled[y * ow + x]
+                val n = resampled[ym * ow + x]
+                val s = resampled[yp * ow + x]
+                val e = resampled[y * ow + xp]
+                val wPx = resampled[y * ow + xm]
+                var color = -16777216
+                for (shift in 0..16 step 8) {
+                    val cv = (c ushr shift) and 255
+                    val nv = (n ushr shift) and 255
+                    val sv = (s ushr shift) and 255
+                    val ev = (e ushr shift) and 255
+                    val wv = (wPx ushr shift) and 255
+                    val lo = min(min(nv, sv), min(ev, wv))
+                    val hi = max(max(nv, sv), max(ev, wv))
+                    val avg = (nv + sv + ev + wv) * 0.25
+                    val gate = ((hi - lo - 2) / 14.0).coerceIn(0.0, 1.0)
+                    val sharpened = cv + gain * gate * (cv - avg)
+                    val pad = ((hi - lo) * 0.14 * amount).roundToInt()
+                    val channel = sharpened.roundToInt().coerceIn(max(0, lo - pad), min(255, hi + pad))
                     color = color or (channel shl shift)
                 }
                 row[x] = color
             }
-            out.setPixels(row, 0, out.width, 0, y, out.width, 1)
-            if (y and (UPSCALE_YIELD_ROWS - 1) == UPSCALE_YIELD_ROWS - 1 && y + 1 < out.height) {
+            out.setPixels(row, 0, ow, 0, y, ow, 1)
+            if (y and (UPSCALE_YIELD_ROWS - 1) == UPSCALE_YIELD_ROWS - 1 && y + 1 < oh) {
                 android.os.SystemClock.sleep(UPSCALE_YIELD_MS)
             }
         }

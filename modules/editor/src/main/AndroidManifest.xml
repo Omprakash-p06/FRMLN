@@ -1,9 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
-<application android:label="FRMLN Editor" android:allowBackup="false" android:largeHeap="true" android:theme="@android:style/Theme.Material.NoActionBar">
-<activity android:name=".EditorMainActivity" android:exported="true">
-<intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
-<intent-filter><action android:name="com.frmln.editor.action.EDIT_PHOTO"/><category android:name="android.intent.category.DEFAULT"/><data android:scheme="content" android:mimeType="image/*"/><data android:scheme="content" android:mimeType="application/octet-stream"/></intent-filter>
-<intent-filter><action android:name="android.intent.action.EDIT"/><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/>
-<data android:mimeType="image/jpeg"/><data android:mimeType="image/png"/><data android:mimeType="image/webp"/><data android:mimeType="image/x-adobe-dng"/></intent-filter>
-</activity></application></manifest>
+    <application>
+        <activity
+            android:name="com.frmln.editor.EditorMainActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+    </application>
+</manifest>
