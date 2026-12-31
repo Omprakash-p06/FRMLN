@@ -116,7 +116,7 @@ internal object ThumbnailCache {
      * Decodes JPEG directly via ImageDecoder with exact aspect-preserving
      * target sizing (never MediaStore low-res micro-thumbnails or coarse integer subsampling).
      */
-    private fun decodeHighQuality(
+    fun decodeHighQuality(
         context: Context,
         uri: Uri,
         edge: Int,

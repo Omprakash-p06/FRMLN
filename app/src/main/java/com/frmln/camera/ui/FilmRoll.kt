@@ -390,6 +390,8 @@ private fun rememberCombineUiState(
     )
 }
 
+private fun Frame.initialMode() = if (jpg != null) RollViewMode.JPG else RollViewMode.RAW
+
 @Composable
 private fun RollDetailView(
     photos: List<Frame>,
@@ -404,9 +406,10 @@ private fun RollDetailView(
     val pager = rememberPagerState(initialPage = startIndex) { photos.size }
     val frame = photos[pager.currentPage.coerceAtMost(photos.lastIndex)]
     var viewMode by remember(frame.stem) {
-        mutableStateOf(if (frame.jpg != null) RollViewMode.JPG else RollViewMode.RAW)
+        mutableStateOf(frame.initialMode())
     }
     val combine = rememberCombineUiState(frame = frame, viewMode = viewMode)
+    var framing by remember(frame.stem) { mutableStateOf(false) }
     var showShare by remember(frame.stem) { mutableStateOf(false) }
     var showDelete by remember(frame.stem) { mutableStateOf(false) }
 
@@ -465,11 +468,18 @@ private fun RollDetailView(
             exifLine = exifLine.ifEmpty { frame.format },
             sourceTag = sourceTag,
             accent = accent,
-            onShare = { showShare = true },
-            onDelete = { showDelete = true },
+            actions =
+                DetailActions(
+                    share = { showShare = true },
+                    frame = frameAction(viewMode, combine.result) { framing = true },
+                    delete = { showDelete = true },
+                ),
         )
     }
 
+    if (framing) {
+        FrameSource(frame, viewMode, combine.result, accent) { framing = false }
+    }
     if (showShare) {
         ShareSheetDialog(
             frame = frame,
@@ -740,13 +750,37 @@ private fun SourcePillSegment(
     )
 }
 
+private data class DetailActions(val share: () -> Unit, val frame: (() -> Unit)?, val delete: () -> Unit)
+
+private fun frameAction(
+    mode: RollViewMode,
+    result: CombineResult?,
+    open: () -> Unit,
+): (() -> Unit)? = if (mode == RollViewMode.MERGE && result == null) null else open
+
+@Composable
+private fun FrameSource(
+    frame: Frame,
+    mode: RollViewMode,
+    result: CombineResult?,
+    accent: Color,
+    close: () -> Unit,
+) {
+    val source =
+        when (mode) {
+            RollViewMode.RAW -> frame.dng
+            RollViewMode.JPG -> frame.jpg
+            RollViewMode.MERGE -> result?.uri
+        }
+    source?.let { FrameStudio(it, mode == RollViewMode.RAW, LocalDevelopment.current, accent, close) }
+}
+
 @Composable
 private fun DetailBottomBar(
     exifLine: String,
     sourceTag: String,
     accent: Color,
-    onShare: () -> Unit,
-    onDelete: () -> Unit,
+    actions: DetailActions,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().background(FrmlnColors.DeepBlack),
@@ -776,11 +810,24 @@ private fun DetailBottomBar(
         HorizontalHairline()
         Row(modifier = Modifier.fillMaxWidth().height(50.dp)) {
             Box(
+                Modifier.weight(
+                    1f,
+                ).fillMaxSize().clickable(enabled = actions.frame != null) { actions.frame?.invoke() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "FRAME",
+                    style = FrmlnTextStyles.PillLabel,
+                    color = if (actions.frame == null) FrmlnColors.TextMuted else accent,
+                )
+            }
+            VerticalHairline()
+            Box(
                 modifier =
                     Modifier
                         .weight(1f)
                         .fillMaxSize()
-                        .clickable(onClick = onShare),
+                        .clickable(onClick = actions.share),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -794,7 +841,7 @@ private fun DetailBottomBar(
                     Modifier
                         .weight(1f)
                         .fillMaxSize()
-                        .clickable(onClick = onDelete),
+                        .clickable(onClick = actions.delete),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(

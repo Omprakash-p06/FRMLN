@@ -37,32 +37,6 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
 
     private val writer = Mutex()
 
-    private fun publish(
-        file: File,
-        name: String,
-        mime: String,
-    ) {
-        val resolver = context.contentResolver
-        val values =
-            ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, name)
-                put(MediaStore.Images.Media.MIME_TYPE, mime)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "DCIM/FRMLN")
-                    put(MediaStore.Images.Media.IS_PENDING, 1)
-                }
-            }
-        val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
-        runCatching {
-            checkNotNull(resolver.openOutputStream(uri)).use { out -> file.inputStream().use { it.copyTo(out) } }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                values.clear()
-                values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                check(resolver.update(uri, values, null, null) == 1)
-            }
-        }.onFailure { resolver.delete(uri, null, null) }.getOrThrow()
-    }
-
     data class Shot(
         val state: CameraUiState,
         val characteristics: CameraCharacteristics,
@@ -123,7 +97,7 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
             prepareNegative(shot, r, dng, raw, metadata)
             onProgress(if (manager == null) 0.65f else 0.22f)
             sign(dng, state, metadata, shot.aebOffset)
-            publish(dng, "$name.dng", "image/x-adobe-dng")
+            context.publishPhoto(dng, "$name.dng", "image/x-adobe-dng")
             if (manager == null) {
                 onProgress(1f)
                 return "DNG saved"
@@ -146,7 +120,7 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
                 onProgress(0.90f)
                 metadata.write(jpg, state)
                 sign(jpg, state, metadata, shot.aebOffset)
-                publish(jpg, "$name.jpg", "image/jpeg")
+                context.publishPhoto(jpg, "$name.jpg", "image/jpeg")
                 onProgress(1f)
                 "${state.look.label} · DNG + JPG saved"
             }.getOrElse {
@@ -209,4 +183,30 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
             if (small !== image) small.recycle()
         }
     }
+}
+
+internal fun Context.publishPhoto(
+    file: File,
+    name: String,
+    mime: String,
+) {
+    val resolver = contentResolver
+    val values =
+        ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, name)
+            put(MediaStore.Images.Media.MIME_TYPE, mime)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "DCIM/FRMLN")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+    val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+    runCatching {
+        checkNotNull(resolver.openOutputStream(uri)).use { out -> file.inputStream().use { it.copyTo(out) } }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            check(resolver.update(uri, values, null, null) == 1)
+        }
+    }.onFailure { resolver.delete(uri, null, null) }.getOrThrow()
 }
