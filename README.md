@@ -6,11 +6,13 @@
 
 <p align="center">
   <strong>Pure optical RAW. Zero OEM processing.</strong><br />
-  A machined manual still camera &amp; non-destructive RAW studio for Android — 16-bit Camera2 RAW, deterministic WebGPU film development, verified JPG+RAW detail fusion, standalone recipe editing, and hardware-backed C2PA provenance.
+  A machined manual still camera &amp; non-destructive RAW studio for Android — 16-bit Camera2 RAW, deterministic WebGPU film development, verified JPG+RAW detail fusion, integrated recipe editing, and hardware-backed C2PA provenance.
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.0.0--rc.17%20(19)-111111?style=flat-square" alt="Version v1.0.0-rc.17 (19)" />
+  <a href="https://github.com/Omprakash-p06/FRMLN/releases/tag/v1.0.0">
+    <img src="https://img.shields.io/badge/version-v1.0.0%20(28)-111111?style=flat-square" alt="Version v1.0.0 (28)" />
+  </a>
   <a href="https://github.com/Omprakash-p06/FRMLN/actions/workflows/ci.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/Omprakash-p06/FRMLN/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" />
   </a>
@@ -42,11 +44,11 @@ A single-screen, edge-to-edge **`5×4` uniform modular instrument matrix** ancho
 
 - **Unprocessed 16-Bit Bayer RAW (`.dng`) + Multi-Lens OIS:** Direct `ImageFormat.RAW_SENSOR` capture streamed via `DngCreator` across all verified rear optical RAW lenses (e.g., `15MM` / `24MM` / `47MM`) with sequential camera teardown, normalized hardware OIS (`EIS` off), continuous focus restoration, and a deferred RAW processing queue.
 - **Cross-Device RAW Normalization:** Calibrates black/white levels, 4-channel lens-shading gain grids, 5×5 Malvar–He–Cutler demosaic, neutral white balance, and dual-illuminant CCT matrix interpolation into device-independent linear **ProPhoto RGB** before creative grading.
-- **Banded WebGPU Compute Engine (`:modules:core-imaging`):** Original WGSL compute shaders running on AndroidX Jetpack WebGPU (Dawn Vulkan) in overlapping horizontal strips—keeping peak GPU memory low while delivering chroma denoising, guided spatial tone mapping, burst stacking, edge-adaptive scaling, and 33³ tetrahedral LUTs (`NEUT`, `CHRM`, `MONO`) plus custom `.cube` LUT import and mix controls.
+- **Banded WebGPU Compute Engine (`:modules:core-imaging`):** Original WGSL compute shaders running on AndroidX Jetpack WebGPU (Dawn Vulkan) in overlapping horizontal strips—delivering `5×5` bilateral luma &amp; opponent-chroma denoising, guided spatial tone mapping, burst stacking, native-resolution `1.5×`/`2.0×` EASU+RCAS upscaling, and 33³ tetrahedral LUTs (`NEUT`, `CHRM`, `MONO`) plus custom `.cube` LUT import and mix controls.
 - **Machined `5×4` Modular Control Deck:** Uniform hairline matrix (`ROLL | WB | GRID | LOOK | TOOLS` over `LENS / MODE / FOCUS | EV + Shutter | SPEED | ISO`), spring-animated sliding `SPEED`/`ISO` drums, strict mode-lock guidance (`AUTO` / `S` / `M`), 4 native RAW aspect ratios (`1:1`, `6:7`, `3:4`, `2:3`) via an unclipped `88dp` curtain handle, custom synthesized 48 kHz mechanical audio cues, and restrained haptics.
 - **Multi-Frame Capture (`TOOLS` Sheet):** Sequential **`-1 / 0 / +1 EV` AEB bracketing** (`_AEB-1`, `_AEB0`, `_AEB+1`) and a drift-corrected **Intervalometer** (`1–3600s`, `1–999` shots) with mutual exclusion and clean background cancellation.
-- **Film Roll, `JPG + RAW` Merge &amp; Frame Studio:** Full-screen gallery with rangefinder vector navigation (`>` / `←`), full-resolution pinch zoom, and a **`JPG | RAW | MERGE`** 3-mode inspector. `MERGE` verifies matching C2PA signatures across the pair and runs low-memory `128`-row banded strip fusion (`< 4 MB` JVM heap) to transfer 16-bit RAW micro-detail and highlight latitude into the graded look. **Frame Studio** exports framed &amp; watermarked JPEGs across four frame templates with selectable captions, and hands off paired assets directly to the standalone **FRMLN Editor**.
-- **Standalone Recipe Editor (`:modules:editor`):** Dedicated companion application (`com.frmln.editor`) powered by `:modules:core-imaging` for non-destructive recipe editing, paired RAW/JPG development, and direct release distribution alongside the camera app.
+- **Film Roll, `JPG + RAW` Merge &amp; Frame Studio:** Full-screen gallery with rangefinder vector navigation (`>` / `←`), full-resolution pinch zoom, and a **`JPG | RAW | MERGE`** 3-mode inspector. `MERGE` verifies matching C2PA signatures across the pair and runs low-memory `128`-row banded strip fusion (`< 4 MB` JVM heap) to transfer 16-bit RAW micro-detail and highlight latitude into the graded look. **Frame Studio** exports framed &amp; watermarked JPEGs across four frame templates with selectable captions, and opens paired assets directly in the in-app **FRMLN Editor**.
+- **Integrated Recipe Editor (`:modules:editor`):** Bundled Android library module (`com.frmln.editor`) powered by `:modules:core-imaging`—featuring top-aligned adjustment sliders right beneath the preview, a cached `640px` interactive drag proxy with multi-core row rendering, native `1:1` upscaling, and non-destructive recipe history with no separate launcher icon.
 - **Cryptographic Provenance &amp; Signed Geotags:** Signed Android release builds (`.apk` / `.aab`), verified signed geotags, and C2PA Content Credentials (`c2pa-android`, ES256 via Android **StrongBox** / **KeyStore**) embedded on `.dng`, `.jpg`, and combined masters.
 
 ---
@@ -57,7 +59,7 @@ A single-screen, edge-to-edge **`5×4` uniform modular instrument matrix** ancho
 |---|---|
 | **`:app`** | `com.frmln.camera` — Camera2 capture pipeline, deferred RAW job queue, `5×4` modular HUD, Film Roll, Frame Studio, C2PA signing, location, audio, and update feed. |
 | **`:modules:core-imaging`** | Shared WebGPU/WGSL compute runtime, `EditorPipeline`, `EditRecipe`, `DualSourceFusionEngine`, `BurstStackEngine`, `UpscalerEngine`, `BrandingRenderer`, `Studio`, color calibration, and shared instrument UI theme tokens. |
-| **`:modules:editor`** | `com.frmln.editor` — Standalone non-destructive recipe editor app launched directly or via paired handoff from Film Roll. |
+| **`:modules:editor`** | `com.frmln.editor` (Library) — Bundled non-destructive recipe editor module launched directly from Film Roll. |
 
 ---
 
@@ -80,7 +82,7 @@ A single-screen, edge-to-edge **`5×4` uniform modular instrument matrix** ancho
 frmln/
 ├── .github/workflows/
 │   ├── ci.yml                       # PR governance, ktlint, detekt, lint, unit tests, debug build
-│   └── release.yml                  # Tagged v* signed release APK (app + editor) & AAB workflow
+│   └── release.yml                  # Tagged v* signed release APK & AAB workflow
 ├── assets/logo/
 │   └── frmln-poster.svg             # Brand lockup & repository banner
 ├── docs/
@@ -129,7 +131,7 @@ frmln/
 ### Signed Release Build (APK / AAB)
 Configure local gitignored `keystore.properties` (from `keystore.properties.example`) or export `FRMLN_KEYSTORE_PATH`, `FRMLN_STORE_PASSWORD`, `FRMLN_KEY_ALIAS`, `FRMLN_KEY_PASSWORD` (and optional `FRMLN_C2PA_TSA_URL`), then run:
 ```bash
-./gradlew assembleRelease   # Signed direct-install APKs (app-release.apk & editor-release.apk)
+./gradlew assembleRelease   # Signed direct-install APK (app-release.apk)
 ./gradlew bundleRelease     # Signed Play Store App Bundle (app-release.aab)
 ```
 
