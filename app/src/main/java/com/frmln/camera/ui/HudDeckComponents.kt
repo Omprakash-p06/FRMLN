@@ -4,7 +4,6 @@ package com.frmln.camera.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
@@ -49,6 +47,7 @@ import com.frmln.camera.audio.MechanicalCue
 import com.frmln.camera.ui.theme.FrmlnColors
 import com.frmln.camera.ui.theme.FrmlnDimens
 import com.frmln.camera.ui.theme.FrmlnTextStyles
+import com.frmln.camera.ui.theme.VernierScale
 import kotlinx.coroutines.delay
 
 internal const val DECK_COL_LEFT_WEIGHT = 1f
@@ -338,8 +337,9 @@ private fun EvCell(
                 text = "EV",
                 style = FrmlnTextStyles.MicroLabel.copy(color = if (evActive) ctx.accent else FrmlnColors.TextMuted),
             )
-            EvTickRuler(
-                evStops = (baseStops + subStepFraction).coerceIn(-3f, 3f),
+            VernierScale(
+                position = (baseStops + subStepFraction).coerceIn(-3f, 3f) * 3f,
+                ticks = -9..9,
                 accent = if (evActive) ctx.accent else FrmlnColors.TextMuted,
                 modifier = Modifier.weight(1f).height(14.dp).padding(start = 8.dp, end = 4.dp),
             )
@@ -353,51 +353,6 @@ private fun EvCell(
                 ),
             modifier = Modifier.align(Alignment.Center).padding(top = 12.dp),
             maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun EvTickRuler(
-    evStops: Float,
-    accent: Color,
-    modifier: Modifier = Modifier,
-) {
-    Canvas(modifier = modifier) {
-        val centerX = size.width * 0.5f
-        val pxPerStop = size.width / 6.5f
-        val centerY = size.height * 0.5f
-
-        // Smooth sliding 1/3-stop ticks shifting 1:1 with live EV value
-        for (third in -9..9) {
-            val stop = third / 3f
-            val x = centerX + (stop - evStops) * pxPerStop
-            if (x in 0f..size.width) {
-                val isWholeStop = third % 3 == 0
-                val isZero = third == 0
-                if (isZero) {
-                    drawLine(
-                        color = FrmlnColors.TextPrimary.copy(alpha = 0.7f),
-                        start = Offset(x, 2.dp.toPx()),
-                        end = Offset(x, size.height - 2.dp.toPx()),
-                        strokeWidth = 1.2.dp.toPx(),
-                    )
-                } else {
-                    drawCircle(
-                        color = if (isWholeStop) FrmlnColors.TextSecondary else FrmlnColors.TextMuted,
-                        radius = if (isWholeStop) 1.3.dp.toPx() else 0.9.dp.toPx(),
-                        center = Offset(x, centerY),
-                    )
-                }
-            }
-        }
-
-        // Fixed center accent needle
-        drawLine(
-            color = accent,
-            start = Offset(centerX, 0f),
-            end = Offset(centerX, size.height),
-            strokeWidth = 1.6.dp.toPx(),
         )
     }
 }

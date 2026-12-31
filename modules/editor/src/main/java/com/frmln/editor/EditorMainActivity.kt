@@ -9,39 +9,37 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -50,18 +48,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.frmln.camera.ui.Cube
 import com.frmln.camera.ui.CubeLutParser
+import com.frmln.camera.ui.UiAccentTheme
+import com.frmln.camera.ui.theme.DeckKey
+import com.frmln.camera.ui.theme.EXTRA_ACCENT
 import com.frmln.camera.ui.theme.FrmlnColors
-import com.frmln.camera.ui.theme.FrmlnDimens
+import com.frmln.camera.ui.theme.FrmlnMotion
 import com.frmln.camera.ui.theme.FrmlnTextStyles
+import com.frmln.camera.ui.theme.FrmlnTypography
+import com.frmln.camera.ui.theme.VernierCell
+import com.frmln.camera.ui.theme.instrumentCell
 import com.frmln.imaging.EditRecipe
 import com.frmln.imaging.EditorPipeline
 import com.frmln.imaging.EditorSource
@@ -79,41 +86,69 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 
-private val orange = FrmlnColors.AccentOrange
-private val tile = RoundedCornerShape(FrmlnDimens.ModuleCornerRadius)
-private val gap = FrmlnDimens.Gutter
+private val defaultTools = listOf("Source", "Light", "Color", "Detail", "Crop", "Look", "Upscale", "Frame")
+
+internal fun swapTools(
+    order: List<String>,
+    from: Int,
+    to: Int,
+): List<String> =
+    order.toMutableList().apply {
+        if (from in indices && to in indices) {
+            this[from] = order[to]
+            this[to] = order[from]
+        }
+    }
 
 @Composable
-private fun DeckKey(
-    label: String,
-    modifier: Modifier = Modifier,
-    active: Boolean = false,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
+private fun ToolMatrix(
+    selected: String,
+    select: (String) -> Unit,
 ) {
-    Box(
-        modifier
-            .heightIn(min = FrmlnDimens.MinTouchTarget)
-            .clip(tile)
-            .background(if (active) FrmlnColors.ModuleSurfaceActive else FrmlnColors.ModuleSurface)
-            .border(FrmlnDimens.BevelStroke, if (active) orange else FrmlnColors.ModuleBevel, tile)
-            .semantics { selected = active }
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 5.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label.uppercase(),
-            style = FrmlnTextStyles.MicroLabel,
-            color =
-                if (!enabled) {
-                    FrmlnColors.TextMuted
-                } else if (active) {
-                    orange
-                } else {
-                    FrmlnColors.TextPrimary
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("deck", 0) }
+    var order by remember {
+        val saved = prefs.getString("order", null)?.split(",")
+        mutableStateOf(saved?.takeIf { it.sorted() == defaultTools.sorted() } ?: defaultTools)
+    }
+    var origin by remember { mutableIntStateOf(-1) }
+    var target by remember { mutableIntStateOf(-1) }
+    val view = LocalView.current
+    Column(
+        Modifier.fillMaxWidth().pointerInput(order) {
+            fun slot(pos: Offset): Int {
+                val x = (pos.x * 4 / size.width).toInt().coerceIn(0, 3)
+                val y = (pos.y * 2 / size.height).toInt().coerceIn(0, 1)
+                return y * 4 + x
+            }
+            detectDragGesturesAfterLongPress(
+                onDragStart = {
+                    origin = slot(it)
+                    target = origin
+                    view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                 },
-        )
+                onDragCancel = { origin = -1 },
+                onDragEnd = {
+                    order = swapTools(order, origin, target)
+                    prefs.edit().putString("order", order.joinToString(",")).apply()
+                    origin = -1
+                },
+            ) { change, _ ->
+                change.consume()
+                target = slot(change.position)
+            }
+        },
+    ) {
+        val displayed = if (origin < 0) order else swapTools(order, origin, target)
+        displayed.chunked(4).forEach { row ->
+            Row(Modifier.fillMaxWidth()) {
+                row.forEach { tool ->
+                    DeckKey(tool, Modifier.weight(1f), if (origin < 0) tool == selected else tool == order[origin]) {
+                        select(tool)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -132,8 +167,18 @@ class EditorMainActivity : ComponentActivity() {
                 @Suppress("DEPRECATION")
                 intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { add(it) }
             }.filter { it.scheme == "content" }.distinct()
+        val deck = getSharedPreferences("deck", 0)
+        val requested = intent.getIntExtra(EXTRA_ACCENT, deck.getInt("accent", FrmlnColors.AccentOrange.toArgb()))
+        val initialTheme =
+            UiAccentTheme.entries.firstOrNull { it.colorArgb.toInt() == requested } ?: UiAccentTheme.ORANGE
+        deck.edit().putInt("accent", initialTheme.colorArgb.toInt()).apply()
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = orange, background = FrmlnColors.Chassis)) {
+            var theme by remember { mutableStateOf(initialTheme) }
+            val accent = Color(theme.colorArgb)
+            MaterialTheme(
+                typography = FrmlnTypography,
+                colorScheme = darkColorScheme(primary = accent, background = FrmlnColors.DeepBlack),
+            ) {
                 var sources by remember { mutableStateOf(initial) }
                 val picker =
                     rememberLauncherForActivityResult(
@@ -142,29 +187,26 @@ class EditorMainActivity : ComponentActivity() {
                 Column(
                     Modifier.fillMaxSize().background(
                         MaterialTheme.colorScheme.background,
-                    ).statusBarsPadding().navigationBarsPadding().padding(12.dp),
+                    ).statusBarsPadding().navigationBarsPadding(),
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    ) {
-                        Text("FRMLN   /   EDITOR", style = FrmlnTextStyles.PillLabel, color = FrmlnColors.TextPrimary)
-                        TextButton(onClick = { picker.launch(arrayOf("image/*")) }) { Text("OPEN") }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        DeckKey("Back", Modifier.weight(1f)) { finish() }
+                        DeckKey("FRMLN   /   EDITOR", Modifier.weight(2f), active = true) {
+                            theme = UiAccentTheme.entries[(theme.ordinal + 1) % UiAccentTheme.entries.size]
+                            deck.edit().putInt("accent", theme.colorArgb.toInt()).apply()
+                        }
+                        DeckKey("Open", Modifier.weight(1f)) { picker.launch(arrayOf("image/*")) }
                     }
                     if (sources.isEmpty()) {
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            "Choose a photograph",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = FrmlnColors.TextPrimary,
-                        )
-                        Text("Open a JPEG, a RAW file or a matching pair.", color = FrmlnColors.TextSecondary)
-                        Button(onClick = { picker.launch(arrayOf("image/*")) }) { Text("Open photos") }
-                        TextButton(onClick = {
-                            picker.launch(arrayOf("image/x-adobe-dng", "image/dng", "image/*"))
-                        }) { Text("Stack RAW burst · 2–8 files") }
-                        Spacer(Modifier.weight(1f))
+                        Box(Modifier.weight(1f).fillMaxWidth().instrumentCell(), contentAlignment = Alignment.Center) {
+                            Text("FRMLN", style = FrmlnTextStyles.Wordmark, color = FrmlnColors.TextPrimary)
+                        }
+                        Row(Modifier.fillMaxWidth()) {
+                            DeckKey("Open photos", Modifier.weight(1f), true) { picker.launch(arrayOf("image/*")) }
+                            DeckKey("Stack RAW burst", Modifier.weight(1f)) {
+                                picker.launch(arrayOf("image/x-adobe-dng", "image/dng", "image/*"))
+                            }
+                        }
                     } else {
                         key(sources) { Workspace(sources, session) }
                     }
@@ -318,8 +360,15 @@ private fun ColumnScope.Workspace(
             busy = false
         }
     }
+    var deckWeight by remember { mutableStateOf(.46f) }
+    var resizing by remember { mutableStateOf(false) }
+    val settled by animateFloatAsState(
+        deckWeight,
+        spring(FrmlnMotion.FRAMELINE_SPRING_DAMPING, FrmlnMotion.FRAMELINE_SPRING_STIFFNESS),
+        label = "Deck height",
+    )
     Box(
-        Modifier.weight(1f).fillMaxWidth().clip(tile).background(FrmlnColors.DeepBlack).pointerInput(Unit) {
+        Modifier.weight(1f).fillMaxWidth().instrumentCell().pointerInput(Unit) {
             detectTapGestures(onPress = {
                 before = true
                 try {
@@ -339,71 +388,65 @@ private fun ColumnScope.Workspace(
             )
         }
     }
-    Text(
-        if (busy) {
-            "Exporting…"
-        } else if (before) {
-            "ORIGINAL"
-        } else {
-            message.ifBlank { "Hold for original" }
-        },
-        color = FrmlnColors.TextSecondary,
-        style = FrmlnTextStyles.MicroLabel,
-    )
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).instrumentCell().pointerInput(Unit) {
+            detectVerticalDragGestures(
+                onDragStart = { resizing = true },
+                onDragCancel = { resizing = false },
+                onDragEnd = {
+                    resizing = false
+                    deckWeight = listOf(.46f, .72f, 1.1f).minBy { kotlin.math.abs(it - deckWeight) }
+                },
+            ) { change, dy ->
+                change.consume()
+                deckWeight = (deckWeight - dy / 180.dp.toPx()).coerceIn(.36f, 1.35f)
+            }
+        }.padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            if (busy) {
+                "Exporting…"
+            } else if (before) {
+                "ORIGINAL"
+            } else {
+                message.ifBlank { "Hold for original" }
+            },
+            color = FrmlnColors.TextSecondary,
+            modifier = Modifier.weight(1f),
+            style = FrmlnTextStyles.MicroLabel,
+        )
+        Text("\u2195  DECK", color = MaterialTheme.colorScheme.primary, style = FrmlnTextStyles.MicroLabel)
+    }
     val canReplace = remember(d.original) { ctx.editable(d.original) }
     var saving by remember { mutableStateOf(false) }
-    if (saving) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { saving = false },
-            containerColor = FrmlnColors.ModuleSurface,
-            title = { Text("Save edit") },
-            text = {
-                Text(
-                    if (canReplace) {
-                        "Override replaces this edited JPEG."
-                    } else {
-                        "The original stays unchanged."
-                    },
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    saving = false
-                    save(false)
-                }) { Text("Save a copy") }
-            },
-            dismissButton = {
-                if (canReplace) {
-                    TextButton(onClick = {
-                        saving = false
-                        save(true)
-                    }) { Text("Override") }
-                } else {
-                    TextButton(onClick = { saving = false }) { Text("Cancel") }
-                }
-            },
-        )
-    }
-    val tools = listOf("Source", "Light", "Color", "Detail", "Crop", "Look", "Upscale", "Frame")
     var tab by remember { mutableStateOf("Light") }
-    Column(Modifier.padding(vertical = gap), verticalArrangement = Arrangement.spacedBy(gap)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+    androidx.activity.compose.BackHandler(enabled = saving) { saving = false }
+    Row(Modifier.fillMaxWidth()) {
+        if (saving) {
+            DeckKey("Cancel", Modifier.weight(1f)) { saving = false }
+            if (canReplace) {
+                DeckKey("Override", Modifier.weight(1f)) {
+                    saving = false
+                    save(true)
+                }
+            }
+            DeckKey("Save a copy", Modifier.weight(1f), true) {
+                saving = false
+                save(false)
+            }
+        } else {
             DeckKey("Undo", Modifier.weight(1f)) { set(history.undo()) }
             DeckKey("Redo", Modifier.weight(1f)) { set(history.redo()) }
             DeckKey("Reset", Modifier.weight(1f)) { apply(d.initial) }
             DeckKey(if (loupe) "Fit" else "1:1", Modifier.weight(1f), loupe) { loupe = !loupe }
             DeckKey("Save", Modifier.weight(1f), true, !busy && picture != null) { saving = true }
         }
-        tools.chunked(4).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                row.forEach { tool ->
-                    DeckKey(tool, Modifier.weight(1f), tool == tab) { tab = tool }
-                }
-            }
-        }
     }
+    ToolMatrix(tab) { tab = it }
     val scroll = key(tab) { rememberScrollState() }
-    Column(Modifier.weight(.8f).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(gap)) {
+    Column(Modifier.fillMaxWidth().weight(if (resizing) deckWeight else settled).verticalScroll(scroll)) {
         when (tab) {
             "Source" -> {
                 val modes =
@@ -426,7 +469,10 @@ private fun ColumnScope.Workspace(
                     listOf("Free", "4:3", "7:6", "1:1", "3:2", "16:9", "2:1"),
                     recipe.ratio,
                 ) { apply(recipe.copy(ratio = it)) }
-                TextButton(onClick = { apply(recipe.copy(turns = (recipe.turns + 1) % 4)) }) { Text("Rotate 90°") }
+                DeckKey(
+                    "Rotate 90\u00b0",
+                    Modifier.fillMaxWidth(),
+                ) { apply(recipe.copy(turns = (recipe.turns + 1) % 4)) }
             }
             "Look" -> {
                 Options(
@@ -435,7 +481,7 @@ private fun ColumnScope.Workspace(
                 ) {
                     apply(recipe.copy(look = it))
                 }
-                TextButton(onClick = { importer.launch(arrayOf("*/*")) }) { Text("Import .cube") }
+                DeckKey("Import .cube", Modifier.fillMaxWidth()) { importer.launch(arrayOf("*/*")) }
             }
             "Upscale" ->
                 Options(listOf("1.0", "1.5", "2.0"), recipe.factor.toString()) {
@@ -460,30 +506,32 @@ private fun ColumnScope.Workspace(
                 "Upscale" -> listOf("Upscale sharpness")
                 else -> emptyList()
             }
-        sliders.forEach { name ->
-            val range =
-                when (name) {
-                    "Exposure" -> -3f..3f
-                    "Straighten" -> -45f..45f
-                    "Crop" -> 0f..85f
-                    else -> if (tab in listOf("Light", "Color", "Crop"))-100f..100f else 0f..100f
-                }
-            Column(
-                Modifier.fillMaxWidth().background(FrmlnColors.ModuleSurface, tile)
-                    .border(FrmlnDimens.BevelStroke, FrmlnColors.ModuleBevel, tile)
-                    .padding(start = 12.dp, top = 8.dp, end = 12.dp),
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(name.uppercase(), style = FrmlnTextStyles.MicroLabel, color = FrmlnColors.TextPrimary)
-                    Text(
-                        String.format(java.util.Locale.US, "%.1f", draft[name]),
-                        style = FrmlnTextStyles.Telemetry,
-                        color = orange,
+        sliders.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth()) {
+                row.forEach { name ->
+                    val range =
+                        when (name) {
+                            "Exposure" -> -3f..3f
+                            "Straighten" -> -45f..45f
+                            "Crop" -> 0f..85f
+                            else -> if (tab in listOf("Light", "Color", "Crop")) -100f..100f else 0f..100f
+                        }
+                    VernierCell(
+                        label = name,
+                        value = draft[name],
+                        range = range,
+                        step =
+                            when (name) {
+                                "Exposure" -> .1f
+                                "Straighten" -> .5f
+                                else -> 1f
+                            },
+                        default = d.initial[name],
+                        onPreview = { draft = draft.copy(values = draft.values + (name to it)) },
+                        onCommit = { apply(draft.copy(values = draft.values + (name to it))) },
+                        modifier = Modifier.weight(1f),
                     )
                 }
-                Slider(draft[name], {
-                    draft = draft.copy(values = draft.values + (name to it))
-                }, valueRange = range, onValueChangeFinished = { apply(draft) })
             }
         }
     }
@@ -495,9 +543,9 @@ private fun Options(
     active: String,
     select: (String) -> Unit,
 ) {
-    val compact = items.size <= 4 && items.all { it.length <= 12 }
+    val compact = items.size <= 4
     val layout = if (compact) Modifier.fillMaxWidth() else Modifier.horizontalScroll(rememberScrollState())
-    Row(layout, horizontalArrangement = Arrangement.spacedBy(gap)) {
+    Row(layout) {
         items.forEach { item ->
             val cell = if (compact) Modifier.weight(1f) else Modifier.widthIn(min = 64.dp)
             DeckKey(item, cell, active == item) { select(item) }

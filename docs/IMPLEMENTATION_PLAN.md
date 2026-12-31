@@ -328,3 +328,11 @@ Never print, paste, or commit secret values or `gho_*` tokens. On Windows PowerS
 - **Native 50 MP Ultra-High-Resolution RAW Toggle:** Surface an optional maximum-resolution RAW toggle strictly on devices advertising `REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR` + `RAW_SENSOR` in `MAXIMUM_RESOLUTION_STREAM_CONFIGURATION_MAP`.
 - **Tier 2 Public C2PA Attestation Backend:** Provision short-lived leaf certificates chained to a C2PA Trust List root via Android Key Attestation CSRs.
 
+
+## RC16 integration and repeatable checks
+
+The shared imaging module contains the developer, shaders, frame renderer, fusion and scaling code. The camera owns capture, queue recovery and signing. The independently installed editor owns the recipe workspace. Build both application release targets together.
+
+Run the debug gate across all modules. For hardware checks install the debug camera and its instrumentation package under a separate application ID. Provide optional sample.dng and sample.jpg in its private files directory. ImagingProbeTest exercises a 512-pixel native Bayer crop, writes big-endian linear Y, R-Y and B-Y triples for each noise setting, and exports both scale factors. Set the instrumentation argument requireGpu to true for GPU acceptance. RenderTest.compareShadowNoise verifies monotonic noise reduction against a known step. Keep samples, exports and device captures outside version control.
+
+Remaining device coverage includes service timeout and hard-kill recovery, multi-frame motion and long burst timing. The editor uses a full linear CPU buffer for RAW and a banded GPU upscaler. Peak allocation and scrub latency must be measured separately from shader time.

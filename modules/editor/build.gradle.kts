@@ -44,8 +44,8 @@ android {
         applicationId = "com.frmln.editor"
         minSdk = 28
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.0.0-rc.16"
+        versionCode = 19
+        versionName = "1.0.0-rc.17"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
     signingConfigs {

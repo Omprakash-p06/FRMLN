@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
@@ -36,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -238,7 +238,7 @@ private fun PermissionGateContent(
                     containerColor = FrmlnColors.AccentOrange,
                     contentColor = FrmlnColors.TextPrimary,
                 ),
-            shape = RoundedCornerShape(FrmlnDimens.ModuleCornerRadius),
+            shape = RectangleShape,
         ) {
             Text(
                 text =
@@ -263,9 +263,9 @@ private fun DiagnosticBanner(
     Row(
         modifier =
             modifier
-                .clip(RoundedCornerShape(4.dp))
+                .clip(RectangleShape)
                 .background(color.copy(alpha = STATUS_BANNER_ALPHA))
-                .border(FrmlnDimens.BevelStroke, color, RoundedCornerShape(4.dp))
+                .border(FrmlnDimens.BevelStroke, color, RectangleShape)
                 .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -9,15 +9,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,7 +34,6 @@ import com.frmln.camera.ui.theme.FrmlnColors
 import com.frmln.camera.ui.theme.FrmlnDimens
 import com.frmln.camera.ui.theme.FrmlnTextStyles
 import com.frmln.camera.ui.theme.SansFamily
-import com.frmln.camera.ui.theme.TABULAR_NUMERALS
 import kotlin.math.roundToInt
 
 @Composable
@@ -132,9 +128,9 @@ private fun LutEntryRow(
             style = FrmlnTextStyles.MicroLabel.copy(fontSize = 9.sp, color = FrmlnColors.TextSecondary),
             modifier =
                 Modifier
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(RectangleShape)
                     .background(FrmlnColors.ModuleSurface)
-                    .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, RoundedCornerShape(4.dp))
+                    .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, RectangleShape)
                     .clickable(onClick = onRequestDelete)
                     .padding(horizontal = 8.dp, vertical = 5.dp),
         )
@@ -148,46 +144,15 @@ private fun LutIntensityControl(
     onMixChange: (Int) -> Unit,
 ) {
     HorizontalHairline()
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .background(FrmlnColors.DeepBlack)
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = "INTENSITY",
-                style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextSecondary),
-            )
-            Text(
-                text = "$mix%",
-                style =
-                    FrmlnTextStyles.Telemetry.copy(
-                        fontFamily = SansFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        fontFeatureSettings = TABULAR_NUMERALS,
-                        color = accent,
-                    ),
-            )
-        }
-        Slider(
-            value = mix.toFloat(),
-            valueRange = 0f..100f,
-            onValueChange = { onMixChange(it.roundToInt()) },
-            colors =
-                SliderDefaults.colors(
-                    thumbColor = accent,
-                    activeTrackColor = accent,
-                    inactiveTrackColor = FrmlnColors.GridLine,
-                ),
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
+    com.frmln.camera.ui.theme.VernierCell(
+        label = "Intensity",
+        value = mix.toFloat(),
+        range = 0f..100f,
+        step = 1f,
+        default = 100f,
+        onPreview = { onMixChange(it.roundToInt()) },
+        onCommit = { onMixChange(it.roundToInt()) },
+        modifier = Modifier.fillMaxWidth(),
+        accent = accent,
+    )
 }

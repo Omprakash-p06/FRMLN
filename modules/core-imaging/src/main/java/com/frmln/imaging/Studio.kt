@@ -6,23 +6,24 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.MediaStore.Images.Media
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.frmln.camera.ui.theme.DeckKey
+import com.frmln.camera.ui.theme.FrmlnColors
+import com.frmln.camera.ui.theme.FrmlnTextStyles
+import com.frmln.camera.ui.theme.instrumentCell
 import java.io.File
 import java.security.MessageDigest
 import androidx.exifinterface.media.ExifInterface as Exif
@@ -32,19 +33,16 @@ fun Studio(
     b: BrandingConfig,
     update: (BrandingConfig) -> Unit,
 ) {
-    val orange = Color(0xffff5a1f)
+    val accent = MaterialTheme.colorScheme.primary
 
     @Composable fun options(
         labels: List<String>,
         selected: Int,
         change: (Int) -> Unit,
     ) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            labels.forEachIndexed {
-                    i,
-                    label,
-                ->
-                TextButton(onClick = { change(i) }) { Text(label, color = if (i == selected)orange else Color.White) }
+        Row(Modifier.fillMaxWidth()) {
+            labels.forEachIndexed { index, label ->
+                DeckKey(label, Modifier.weight(1f), index == selected) { change(index) }
             }
         }
     }
@@ -67,13 +65,17 @@ fun Studio(
         set: (Boolean) -> Unit,
     ) {
         Row(
-            Modifier.fillMaxWidth().clickable {
+            Modifier.fillMaxWidth().instrumentCell().clickable {
                 set(!value)
             }.padding(horizontal = 14.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(name, color = Color.White)
-            Text(if (value)"// YES" else "// NO", color = if (value)orange else Color.Gray)
+            Text(name.uppercase(), style = FrmlnTextStyles.MicroLabel, color = FrmlnColors.TextPrimary)
+            Text(
+                if (value)"// YES" else "// NO",
+                style = FrmlnTextStyles.Telemetry,
+                color = if (value) accent else FrmlnColors.TextSecondary,
+            )
         }
     }
     toggle("Camera settings", b.showExif) { update(b.copy(showExif = it)) }
@@ -85,7 +87,9 @@ fun Studio(
     if (b.template == BrandingTemplate.MINIMAL_OVERLAY)toggle("Contrast fade", b.scrim) { update(b.copy(scrim = it)) }
     OutlinedTextField(b.customSignature, {
         update(b.copy(customSignature = it.take(28)))
-    }, Modifier.fillMaxWidth().padding(12.dp), label = { Text("Signature") }, singleLine = true)
+    }, Modifier.fillMaxWidth().padding(12.dp), shape = androidx.compose.ui.graphics.RectangleShape, label = {
+        Text("Signature")
+    }, singleLine = true)
 }
 
 fun Context.digest(uri: Uri): String {

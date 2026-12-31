@@ -16,6 +16,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -38,8 +39,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -63,11 +62,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -88,11 +89,14 @@ import com.frmln.camera.camera.CombineResult
 import com.frmln.camera.camera.PhotoCredentials
 import com.frmln.camera.camera.RawJpgCombiner
 import com.frmln.camera.gpu.DevelopmentOrchestrator
+import com.frmln.camera.ui.theme.DeckKey
+import com.frmln.camera.ui.theme.EXTRA_ACCENT
 import com.frmln.camera.ui.theme.FrmlnColors
 import com.frmln.camera.ui.theme.FrmlnDimens
 import com.frmln.camera.ui.theme.FrmlnTextStyles
 import com.frmln.camera.ui.theme.SansFamily
 import com.frmln.camera.ui.theme.TABULAR_NUMERALS
+import com.frmln.camera.ui.theme.instrumentCell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -233,10 +237,17 @@ private fun RollContent(
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(106.dp),
-                    horizontalArrangement = Arrangement.spacedBy(FrmlnDimens.Gutter),
-                    verticalArrangement = Arrangement.spacedBy(FrmlnDimens.Gutter),
-                    contentPadding = PaddingValues(FrmlnDimens.ScreenHorizontalPadding),
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Start,
+                    verticalArrangement = Arrangement.Top,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier =
+                        Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) {
+                            var distance = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { distance = 0f },
+                                onDragEnd = { if (distance < -64.dp.toPx()) closePanel() },
+                            ) { _, dx -> distance += dx }
+                        },
                 ) {
                     items(photos, key = { it.stem }, contentType = { "roll_tile" }) { frame ->
                         RollTile(frame = frame, accent = accent) { selected = frame }
@@ -486,7 +497,7 @@ private fun RollDetailView(
             actions =
                 DetailActions(
                     share = { showShare = true },
-                    edit = { launchEditor(context, frame) },
+                    edit = { launchEditor(context, frame, accent) },
                     frame = frameAction(viewMode, combine.result) { framing = true },
                     delete = { showDelete = true },
                 ),
@@ -586,7 +597,7 @@ private fun CombineProgressOverlay(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RectangleShape
     val targetFraction = (progress?.fraction ?: 0f).coerceIn(0f, 1f)
     Column(
         modifier =
@@ -594,7 +605,7 @@ private fun CombineProgressOverlay(
                 .fillMaxWidth()
                 .padding(horizontal = 28.dp)
                 .clip(shape)
-                .background(FrmlnColors.DeepBlack.copy(alpha = 0.92f))
+                .background(FrmlnColors.DeepBlack)
                 .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, shape)
                 .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -672,98 +683,36 @@ private fun DetailTopBar(
 ) {
     val sigColor =
         when {
-            sigStatus == "VERIFIED MERGE" || sigStatus.contains("SIGNED") -> FrmlnColors.AccentSignal
+            sigStatus == "VERIFIED MERGE" || sigStatus.endsWith(" SIGNED") -> FrmlnColors.AccentSignal
             sigStatus == "CHECKING" -> FrmlnColors.TextSecondary
             else -> FrmlnColors.AccentAmber
         }
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .background(FrmlnColors.DeepBlack)
-                .padding(start = 6.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(
-                modifier =
-                    Modifier
-                        .size(44.dp)
-                        .clickable(onClick = onBack)
-                        .semantics { contentDescription = "Back to roll" },
-                contentAlignment = Alignment.Center,
-            ) {
-                ChevronIcon(pointingRight = false, color = FrmlnColors.TextPrimary, modifier = Modifier.size(20.dp))
-            }
-            Text(
-                text = "$index / $total",
-                style =
-                    FrmlnTextStyles.Telemetry.copy(
-                        fontFeatureSettings = TABULAR_NUMERALS,
-                        color = FrmlnColors.TextSecondary,
-                    ),
-            )
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(FrmlnDimens.MinTouchTarget).instrumentCell()
+                .clickable(onClick = onBack).semantics { contentDescription = "Back to roll" },
+            contentAlignment = Alignment.Center,
+        ) {
+            ChevronIcon(pointingRight = false, color = FrmlnColors.TextPrimary, modifier = Modifier.size(20.dp))
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (hasBoth) {
-                Row(
-                    modifier =
-                        Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, RoundedCornerShape(4.dp)),
-                ) {
-                    SourcePillSegment(
-                        label = "JPG",
-                        selected = viewMode == RollViewMode.JPG,
-                        accent = accent,
-                        onClick = { onSelectMode(RollViewMode.JPG) },
-                    )
-                    SourcePillSegment(
-                        label = "RAW",
-                        selected = viewMode == RollViewMode.RAW,
-                        accent = accent,
-                        onClick = { onSelectMode(RollViewMode.RAW) },
-                    )
-                    SourcePillSegment(
-                        label = "MERGE",
-                        selected = viewMode == RollViewMode.MERGE,
-                        accent = accent,
-                        onClick = { onSelectMode(RollViewMode.MERGE) },
-                    )
-                }
+        Box(
+            Modifier.weight(1f).height(FrmlnDimens.MinTouchTarget).instrumentCell(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("$index / $total", style = FrmlnTextStyles.Telemetry, color = FrmlnColors.TextSecondary)
+        }
+        if (hasBoth) {
+            RollViewMode.entries.forEach { mode ->
+                DeckKey(mode.name, Modifier.weight(1f), mode == viewMode, accent = accent) { onSelectMode(mode) }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(sigColor))
-                Text(
-                    text = sigStatus,
-                    style = FrmlnTextStyles.MicroLabel.copy(fontSize = 9.sp, color = sigColor),
-                )
-            }
+        }
+        Box(
+            Modifier.weight(1.6f).height(FrmlnDimens.MinTouchTarget).instrumentCell(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(sigStatus, style = FrmlnTextStyles.MicroLabel.copy(fontSize = 9.sp), color = sigColor)
         }
     }
-}
-
-@Composable
-private fun SourcePillSegment(
-    label: String,
-    selected: Boolean,
-    accent: Color,
-    onClick: () -> Unit,
-) {
-    Text(
-        text = label,
-        style =
-            FrmlnTextStyles.MicroLabel.copy(
-                fontSize = 9.sp,
-                color = if (selected) FrmlnColors.DeepBlack else FrmlnColors.TextSecondary,
-            ),
-        modifier =
-            Modifier
-                .background(if (selected) accent else FrmlnColors.DeepBlack)
-                .clickable(onClick = onClick)
-                .padding(horizontal = 7.dp, vertical = 5.dp),
-    )
 }
 
 private data class DetailActions(
@@ -803,13 +752,10 @@ private fun RollAction(
     action: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(FrmlnDimens.ModuleCornerRadius)
     Box(
         modifier
-            .height(FrmlnDimens.MinTouchTarget)
-            .clip(shape)
-            .background(FrmlnColors.ModuleSurface)
-            .border(FrmlnDimens.BevelStroke, FrmlnColors.ModuleBevel, shape)
+            .height(FrmlnDimens.DeckRowHeight)
+            .instrumentCell()
             .clickable(enabled = action != null) { action?.invoke() },
         contentAlignment = Alignment.Center,
     ) {
@@ -849,10 +795,8 @@ private fun DetailBottomBar(
                 modifier = Modifier.padding(start = 10.dp),
             )
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(FrmlnDimens.ScreenHorizontalPadding),
-            horizontalArrangement = Arrangement.spacedBy(FrmlnDimens.Gutter),
-        ) {
+        HorizontalHairline()
+        Row(Modifier.fillMaxWidth()) {
             RollAction("EDIT", accent, actions.edit, Modifier.weight(1f))
             RollAction("FRAME", accent, actions.frame, Modifier.weight(1f))
             RollAction("SHARE", FrmlnColors.TextPrimary, actions.share, Modifier.weight(1f))
@@ -874,7 +818,7 @@ private fun ShareSheetDialog(
     var preparing by remember { mutableStateOf(false) }
     var mergeProgress by remember { mutableStateOf<CombineProgress?>(null) }
     var error by remember { mutableStateOf("") }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RectangleShape
 
     fun send(uris: List<Uri>) {
         context.startActivity(Intent.createChooser(OriginalShare.intent(context, uris), "Share originals"))
@@ -1016,7 +960,7 @@ private fun DeleteConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RectangleShape
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             modifier =
@@ -1161,15 +1105,13 @@ private fun RollTile(
     accent: Color,
     open: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(FrmlnDimens.ModuleCornerRadius)
     val look = frame.stem.substringAfterLast('_').takeIf { it in LOOK_NAMES }.orEmpty()
     Column(
         modifier =
             Modifier
                 .aspectRatio(0.82f)
-                .border(FrmlnDimens.BevelStroke, FrmlnColors.ModuleBevel, shape)
-                .clip(shape)
-                .background(FrmlnColors.ModuleSurface)
+                .instrumentCell()
+                .padding(end = FrmlnDimens.HairlineStroke, bottom = FrmlnDimens.HairlineStroke)
                 .clickable(onClick = open),
     ) {
         Photo(
@@ -1246,8 +1188,9 @@ internal fun editorIntent(
 private fun launchEditor(
     context: Context,
     frame: Frame,
+    accent: Color,
 ) {
-    val intent = editorIntent(frame.primaryUri, frame.files)
+    val intent = editorIntent(frame.primaryUri, frame.files).putExtra(EXTRA_ACCENT, accent.toArgb())
     try {
         context.startActivity(intent)
     } catch (_: android.content.ActivityNotFoundException) {

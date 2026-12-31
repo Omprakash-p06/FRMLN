@@ -8,6 +8,14 @@ import org.junit.Test
 
 class RecipeTest {
     @Test
+    fun reorderingSwapsCellsWithoutLosingTools() {
+        val original = listOf("Light", "Detail", "Crop")
+        assertEquals(listOf("Crop", "Detail", "Light"), swapTools(original, 0, 2))
+        assertEquals(original, swapTools(original, 0, -1))
+        assertEquals(original, swapTools(swapTools(original, 0, 1), 1, 0))
+    }
+
+    @Test
     fun restore() {
         val recipe =
             EditRecipe(

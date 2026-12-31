@@ -16,7 +16,6 @@ import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-private const val EV_STEP_DP = 12f
 private const val FOCUS_STEP_DP = 10f
 
 internal fun Modifier.focusControlModifier(
@@ -83,7 +82,7 @@ internal fun Modifier.evControlModifier(
             onDragCancel = { onSubStep(0f) },
         ) { change, dx ->
             change.consume()
-            travel += dx / EV_STEP_DP.dp.toPx()
+            travel += dx / com.frmln.camera.ui.theme.DetentTravel.toPx()
             val ticks = travel.toInt()
             if (ticks != 0) {
                 val clamped = vm.adjust("EV", ticks)

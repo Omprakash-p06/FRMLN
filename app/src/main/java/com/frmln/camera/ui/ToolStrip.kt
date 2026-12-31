@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -193,7 +193,7 @@ internal fun InstrumentOverlays(
     if (state.panel == "ROLL") {
         FilmRoll(vm = vm, count = state.rollCount, accent = accent)
     } else if (state.panel.isNotEmpty()) {
-        val sheetShape = RoundedCornerShape(10.dp)
+        val sheetShape = RectangleShape
         Dialog(
             onDismissRequest = { vm.panel() },
             properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -239,9 +239,9 @@ private fun PanelHeader(
             style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextPrimary),
             modifier =
                 Modifier
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(RectangleShape)
                     .background(FrmlnColors.ModuleSurface)
-                    .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, RoundedCornerShape(4.dp))
+                    .border(FrmlnDimens.HairlineStroke, FrmlnColors.GridLine, RectangleShape)
                     .clickable(onClick = onClose)
                     .padding(horizontal = 10.dp, vertical = 5.dp),
         )
