@@ -30,22 +30,6 @@ Modern smartphone cameras push every photograph through aggressive vendor ISP pi
 
 ---
 
-## Interface
-
-A single-screen, edge-to-edge **`5×4` uniform modular instrument matrix** anchored flush beneath the live viewfinder—no floating cards, no cluttered chrome, and zero accidental system-navigation captures.
-
-| `5×4` Modular HUD (`v1.0.0`) | Multi-Frame &amp; Assist `TOOLS` | Quick Settings &amp; GPU Renderer |
-| :---: | :---: | :---: |
-| <img src="docs/screenshots/v1.0.0/01_camera_hud.jpg" alt="FRMLN v1.0.0 5x4 Modular HUD" width="240" /> | <img src="docs/screenshots/v1.0.0-rc.1/02_tools_sheet.jpg" alt="FRMLN Tools Sheet" width="240" /> | <img src="docs/screenshots/v1.0.0-rc.12/settings.png" alt="FRMLN Quick Settings" width="240" /> |
-
-### Film Roll &amp; In-App RAW Editor (`v1.0.0`)
-
-| Film Roll Grid (`RAW+` / `JPG`) | C2PA-Signed Detail Inspector | In-App Editor (`2.0×` Upscale) |
-| :---: | :---: | :---: |
-| <img src="docs/screenshots/v1.0.0/02_film_roll.jpg" alt="FRMLN Film Roll Grid" width="240" /> | <img src="docs/screenshots/v1.0.0/03_detail_c2pa.jpg" alt="FRMLN C2PA Signed Detail" width="240" /> | <img src="docs/screenshots/v1.0.0/04_editor_upscale.jpg" alt="FRMLN In-App Editor 2.0x Upscale" width="240" /> |
-
----
-
 ## Core Capabilities
 
 - **Unprocessed 16-Bit Bayer RAW (`.dng`) + Multi-Lens OIS:** Direct `ImageFormat.RAW_SENSOR` capture streamed via `DngCreator` across all verified rear optical RAW lenses (e.g., `15MM` / `24MM` / `47MM`) with sequential camera teardown, normalized hardware OIS (`EIS` off), continuous focus restoration, and a deferred RAW processing queue.
