@@ -13,6 +13,7 @@ Read these before modifying architecture, dependencies, shaders, UI, or signing:
 - `docs/UI_UX_STANDARDS.md` — Mandatory UI/UX engineering and interaction standards (hairline grid cohesion, integrated shutter design, geometric tabular typography, strict mode-lock feedback, system navigation gesture exclusion, coalesced smooth controls, and look traceability).
 - `docs/TESTING_AND_PR_STANDARDS.md` & `CONTRIBUTING.md` — Mandatory 4-pillar automated testing architecture (Kotest + Turbine + PITest, headless WGSL + `tint`, Paparazzi/Roborazzi + instrumented DNG/C2PA round-trips, Konsist + strict Detekt), PR-only merge policy, required test results & UI screenshots, and cyclic commit workflow.
 - `docs/VERIFICATION_LOG.md` — Living record of all executed tests, simulation results, real-DNG lab findings, and open hardware verification items.
+- `docs/adr/` — Accepted Architecture Decision Records (quality-first policy, deferred develop queue, editor zoom/control order, Mono Pro watermark, CPU fallback responsiveness, versioning/release). Read the relevant ADR before changing that area and add a superseding ADR for any decision change.
 
 ## Git & GitHub Account Policy (Mandatory)
 This machine switches between multiple GitHub accounts. **Every commit, push, PR, and `gh` command for this repository MUST use the personal account `Omprakash-p06` over HTTPS:**
@@ -77,4 +78,27 @@ Treat SRS §§9.1–9.9 as normative. Use Double for the color solver and f32 fo
 ./gradlew ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug --no-daemon
 ```
 
-- Spreadsheet rule: every control row is a four-cell GridRow of fixed CellHeight, commands keep fixed slots, the photograph takes all remaining height and no band is left unused. See docs/UI_SPEC.md Spreadsheet rules. GridRowTest and erifyInstrumentDeck must pass.
+- Spreadsheet rule: every control row is a four-cell GridRow of fixed CellHeight, commands keep fixed slots, the photograph takes all remaining height and no band is left unused. See docs/UI_SPEC.md Spreadsheet rules. GridRowTest and verifyInstrumentDeck must pass.
+
+### 7. Quality-First & Performance Guardrails
+- Priority order is fixed: **resolution, DNG integrity, bitrate and JPEG fidelity first; responsiveness second; speed last**. Never trade output resolution or quality for capture/develop latency. No downscale, extra crop, or lower-quality encode may be introduced for speed without a superseding ADR and explicit approval.
+- Full native sensor `.dng` output (dimensions, depth, bytes) is never altered by performance work. `.dng` files remain the full-resolution source of truth.
+- Deliverable JPEGs (capture companion, editor/Frame Studio export, Raw+JPG combined copy) use the shared quality-98 policy (`DEVELOP_JPEG_QUALITY = 98`; `RawJpgCombiner`/`Studio` 98). GPU and CPU developers must keep final quality identical. Preview-only caches/edge renders (`1920`/`2560` px, 512/90 thumbnail) are UI aids, never deliverables.
+- Capture timing claims must separate shutter-to-RAW handoff from shutter-to-JPEG publish. `INSTANT` is a queue cadence (`0 ms`), not a reduced-quality path; `SMART_4S`/`BATCH_15S` wait before the same full-resolution developer. See ADR 0002.
+- While a JPEG job is queued, UI reports `RAW saved · JPG queued` and emits `JPG saved` only from the coordinator publish event. Never imply completion before publication.
+
+### 8. CPU Fallback Responsiveness & Memory Safety
+- Keep full-resolution CPU fallback paths; slow full-resolution rendering is acceptable, UI lag is not. CPU pixel work runs only on background-priority threads (dedicated WebGPU dispatcher, develop service, editor `processor`), never on the main thread.
+- CPU band/row loops must include cooperative yields (1 ms sleeps between 32-row CPU develop bands and every 16 upscaler fallback rows; `yield()` every 8 rows and `ensureActive()` in `EditorPipeline.adjust`) so cancellation and UI scheduling stay responsive. See ADR 0005.
+- Respect device heap limits (test device 256 MB growth limit): keep banded passes, avoid duplicating full-resolution buffers, and verify full-resolution editor/upscale paths on-device after memory-sensitive changes.
+
+### 9. Editor & Watermark Rules
+- Editor pinch/pan uses `graphicsLayer` on a single `Image` with pure math in `EditorZoom.kt`; fit view shows the preview pass, zoomed inspection runs the full pipeline (`edge = 0`) off the main thread with debounce and previous-bitmap retention. Provide `1:1` and `Fit` keys, hold-to-compare `ORIGINAL`, and an overlay badge with rendered pixel dimensions (`FULL WxH · xN` / `1:1 · WxH`) so upscale output is provable. See ADR 0003 and `docs/UI_SPEC.md`.
+- On every editor tab, adjustment sliders sit in the `GridRow` above option keys, four equal cells with `EmptyCell` fillers where needed; no stock sliders, cards, rounded controls or shadows.
+- Watermark typography is **Mono Pro only**. `WatermarkFontStyle` must not regain a dot/dotted style; the Frame Studio row is `Mono pro`, `Accent dot`, `Signature`, `EmptyCell`. Legacy saved recipes with `DOT_TECH` parse as `MONO_PRO`. See ADR 0004.
+
+### 10. ADRs, Versioning & Release Discipline
+- Every user-visible fix or feature commit bumps both `app/build.gradle.kts` and `modules/editor/build.gradle.kts` `versionCode` and `versionName` together (`1.0.0-rc.N`, then final `1.0.0`). Docs-only work does not require a bump. See ADR 0006.
+- Record durable engineering decisions in `docs/adr/NNNN-title.md` (context, decision, consequences, verification) and link them from `docs/adr/README.md`.
+- Release flow: pass `./gradlew ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug --no-daemon`, build signed release artifact(s), run `scripts/verify-release.sh` with `ANDROID_HOME`, install the signed build on the physical device with adb, exercise camera/editor/frame-studio flows, record logs + screenshots in `docs/VERIFICATION_LOG.md`, then tag only after everything passes. Report blockers (missing SDK/signing/device) honestly.
+- Keep the tree clean: never commit `.tmp/` screenshots/logs, keystores, tokens, or generated build output. `main` stays PR-only.
