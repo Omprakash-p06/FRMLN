@@ -27,13 +27,15 @@ FRMLN's emblem communicates the app's exact operation—**framing + capture**—
 ### 2.1 Color System
 | Token | Hex | Role |
 |---|---|---|
-| `Chassis` | `#0D0E11` | Root background, `5dp` recessed gutters between cards |
-| `ModuleSurface` | `#181A1F` | Resting machined card surface (`8dp` corner radius) |
-| `ModuleSurfaceActive` | `#22252C` | Pressed or actively scrubbed module card |
-| `ModuleBevel` | `#262930` | `1dp` top/perimeter hairline highlight simulating anodized chamfer |
+| `Chassis` | `#0D0E11` | Root background behind the continuous control grid |
+| `DeepBlack` | `#07080A` | Continuous deck and image well |
+| `GridLine` | `#2A2E37` | Single shared 1 dp separator |
+| `ModuleSurface` | `#14161B` | Secondary readout surface, square corners |
+| `ModuleSurfaceActive` | `#1E2129` | Active grid cell |
+| `ModuleBevel` | `#262930` | Secondary outline for standalone status panels |
 | `TextPrimary` | `#F2F2F0` | Active numeric values, primary icons, frameline brackets |
 | `TextSecondary` | `#8E95A2` | Uppercase micro-labels (`LENS`, `MODE`, `EV`, `SS`, `ISO`, `MF`, `AP`) |
-| `TextMuted` | `#4E5460` | Auto-managed or hardware-unavailable values |
+| `TextMuted` | `#4A505C` | Auto-managed or hardware-unavailable values |
 | `AccentOrange` | `#FF5A1F` | Primary active accent: vernier center needle, manual lock dot, active focus reticle, logo dot, active utility-slot indicator, Focus Peaking edge tint |
 | `AccentAmber` | `#FF9500` | Clipping warning, exposure/aperture bound warning, local C2PA badge (`StrongBox Local` / `KeyStore Local`), missing/corrupt User LUT diagnostic |
 | `AccentSignal` | `#34C759` | `C2PA Verified` Trust List badge, AF-locked reticle |
@@ -97,13 +99,13 @@ FRMLN's emblem communicates the app's exact operation—**framing + capture**—
 +----------------------------------------------------+
 ```
 
-- Horizontal screen padding: `8dp`; module card radius: `8dp`; recessed gutter: `5dp`; minimum touch target: `48dp x 48dp`.
+- Run the grid edge to edge with square corners, 1 dp seams and no gutters. Put 8 dp padding inside labels. Minimum target is 48 x 48 dp.
 - **Insets & system UI:** edge-to-edge; top telemetry bar respects `WindowInsets.statusBars` + `displayCutout`; bottom deck respects `WindowInsets.navigationBars`; hidden system bars during active viewfinder via `WindowInsetsControllerCompat` (swipe reveals transiently, auto-hide after 2.5 s).
 - **Preview viewport:** the viewer container shows the full sensor feed; the active frameline crop is centered inside it with `MatteOverlay` dimming everything outside the crop. The viewfinder tap coordinate space matches the active crop rect (taps outside the crop still map by clamping to the nearest active-array edge; the reticle is drawn only inside the crop).
 - **Telemetry bar contents (left -> right):** 35 mm equivalent focal length (`24mm`, falls back to raw focal length), live 256-bin histogram (drawn from preview luminance; bars log-scaled, `AccentOrange` at the two brightest occupied bins when clipping warning is active), active ratio label (`3:2`), C2PA status dot (color per §2.1 + tap opens provenance detail). When a capability degraded (`uncalibrated` matrices, missing lens shading, DNG-only GPU), show a small `AccentAmber` / `ErrorRed` diagnostic chip beside the ratio label.
 - **Viewfinder interactive zones (SRS §10.2):** the preview viewport defines left and right `24dp` edge-pull zones plus a central drag/tap surface. Tap (`< 8dp` movement) = AF/AE point; horizontal drag (`|dx| >= 12dp`, `|dx| > 1.5·|dy|`, starting outside the edge zones) = ratio scrub; right-edge leftward pull (`>= 64dp` or `>= 600dp/s`) = Quick Settings drawer; left-edge rightward pull = Film Roll (Phase 2). Edge-zone drags never step ratios; horizontal drags never pan metering. Zones are viewport-local so system back/home gestures still work.
 - **Tap targets on Row 3:** `ROLL` thumbnail opens the Film Roll; the center tile is the concentric shutter; the right tile holds two utility slots (`[GRID] [WB]` by default) that are remappable per §11 — each utility slot's face shows its module label + compact readout (e.g. `WB 5200K`, `GRID` lit when on, `PEAK` lit in MF, `ZEBRA` lit when on, `PRESET` active preset name, `AP AUTO f/2.4` when variable aperture exists, `HISTO` when histogram toggled). Tapping `WB` opens the light-source/CCT sheet (readout derived from the CCT solver, non-scrubbable); tapping `GRID` toggles the 3×3 preview grid overlay; tapping a muted slot (e.g. `AP` on fixed aperture, `PEAK` in `AF-S`) plays only a light tick.
-- **Right-edge Quick Settings drawer:** machined sheet with `5dp` gutters listing `Capture Format` (`RAW+JPG` / `RAW-ONLY` switch, persisted, always enabled), `User LUTs` (import/list/intensity, §13), `AEB 3-Frame Bracket` toggle, `Intervalometer` config row, `Attach coarse location` (opt-in), and `About / Diagnostics`; open/close via right-edge pull or a telemetry affordance; swipe/close button dismisses.
+- **Right-edge Quick Settings drawer:** continuous line-divided sheet listing `Capture Format` (`RAW+JPG` / `RAW-ONLY` switch, persisted, always enabled), `User LUTs` (import/list/intensity, §13), `AEB 3-Frame Bracket` toggle, `Intervalometer` config row, `Attach coarse location` (opt-in), and `About / Diagnostics`; open/close via right-edge pull or a telemetry affordance; swipe/close button dismisses.
 - **Row 3 utility slot defaults & remap:** defaults are `WB` and `GRID`; long-press any modular deck card (`500ms`, no drag) opens the `Remap Card` sheet (§11). A utility slot renders one of 7 modules (`WB`, `GRID`, `PRESET`, `AP`, `HISTO`, `PEAK`, `ZEBRA`) and shows an `AccentOrange` active indicator when it is a toggle in the on state or a focused control.
 
 ---
@@ -224,7 +226,7 @@ All audio assets are **originally synthesized** 48 kHz, 16-bit mono PCM `.wav` i
 - **User LUT import errors:** `ErrorRed` inline message in the LUT sheet naming the failed rule (bad size/1D LUT/truncated/non-finite/domain/`> 16 MiB`/8-LUT quota/storage failure); active LUT and intensity remain untouched; temp files cleaned.
 - **Aperture / exposure bounds:** `AccentAmber` icon + text warning on the `AP` and `EV` tiles when the selected shutter + base ISO would overexpose at the smallest stop or ISO clamps; never sends out-of-range values.
 - **Histogram clipping:** when more than 0.5% of preview pixels sit at the top bin, the rightmost histogram edge and exposure values tint `AccentAmber`; does not override manual values. Zebra/peaking overlays never affect histogram statistics.
-- **Capture queue indicator:** while a JPEG develop job is pending, the `ROLL` thumb tile shows a subtle orange progress hairline; at most 1 pending job, further shutter presses wait for the single-flight lock or queue per `PipelineCoordinator` rules.
+- **Capture queue indicator:** while a JPEG develop job is pending, the `ROLL` thumb tile shows a subtle orange progress hairline; at most 1 pending job, further shutter presses wait for the single-flight lock or queue per `PipelineCoordinator` rules. When a capture is queued, report `RAW saved · JPG queued`, then `JPG saved` when development actually publishes the companion JPEG.
 - **Multi-frame status:** during an AEB burst a `CANCEL` chip appears above the deck and the roll shows an `AEB` pill on completed frames; during an Intervalometer run a status chip reads `INT 5s · 03/10` with a countdown ring around the shutter and a `Stop` action; completed captures are retained if either sequence is cancelled/interrupted, with a notice on return from background.
 - **Corrupt deck/preset storage:** deck silently resets to documented defaults / presets to built-in list with an `AccentAmber` diagnostic chip on next open; user LUTs and C2PA state are preserved.
 - **Empty states:** Film Roll with no captures shows the 3-primitive emblem, `"No captures yet"`, and `"Tap the shutter to begin"`; detail sheet loading shows the geometric C2PA spinner (thin rotating `AccentOrange` arc).
@@ -290,12 +292,12 @@ Presets are opened from the `PRESET` utility slot or the `Presets` row in Quick 
 | CHRM | Cool Filmic / Urban Negative | Cooler shadows and midtones, muted olive-teal greens, protected warm skin and airy highlights. |
 | MONO | Silver Monochrome | Warm-weighted monochrome with darker toe and strong tonal separation. |
 
-Keep the selected base visible when a user grade is active. The intensity slider controls only the imported table. At 0% the base remains intact. An imported table can tint MONO. Preview uses the same recipe on the available live feed. Show `Look preview unavailable` for look bypass and retain framing and shutter access. RAW-Only saves no rendered companion. Peaking and zebras sample the final preview before any overlay and never enter the histogram or saved files.
+Keep the selected base visible when a user grade is active. The intensity vernier controls only the imported table. At 0% the base remains intact. An imported table can tint MONO. Preview uses the same recipe on the available live feed. Show `Look preview unavailable` for look bypass and retain framing and shutter access. RAW-Only saves no rendered companion. Peaking and zebras sample the final preview before any overlay and never enter the histogram or saved files.
 
 
 - **Import:** `Import .cube` button in the Look sheet and Quick Settings `User LUTs` row launches the system `ACTION_OPEN_DOCUMENT` picker (MIME `*/*`, no broad storage permission). Parsing runs on `Dispatchers.IO` with a `16 MiB` cap; on success show sanitized title, lattice size (`17³`, `33³`, or `65³`), and `Use`; on failure show an inline `ErrorRed` message naming the failed validation rule and leave the active LUT/intensity unchanged. Accepted files are stored atomically under app-scoped `filesDir/luts/`; max 8 stored LUTs; SAF URIs are never persisted.
 - **Look list:** radio selection grouping built-in looks (`NEUT`, `CHRM`, `MONO`) and imported User LUTs (max 8 rows; delete affordance per imported LUT). Selecting a User LUT activates it as the final grade stage; selecting a built-in look bypasses the User LUT stage. Deleting the active LUT falls back to the base look (or no User LUT) with a confirmation dialog and `frmln_discard` + heavy haptic; deleting a non-active LUT just removes its row.
-- **Look Intensity:** slider `0%–100%` in `1%` steps, default `100%`, value rendered in tabular mono (`100%`); maps to `μ = value/100` in `grade.wgsl` / preview (`0%` is an exact no-op; `100%` applies the LUT fully). Selection and intensity persist across restarts.
+- **Look Intensity:** vernier `0%–100%` in `1%` steps, default `100%`, value rendered in tabular mono (`100%`); maps to `μ = value/100` in `grade.wgsl` / preview (`0%` is an exact no-op; `100%` applies the LUT fully). Selection and intensity persist across restarts.
 - **Indicators & provenance:** the seam pill Look pill shows `<base> + LUT` when a User LUT is active with `μ > 0`; the film roll shows a `LUT` tag when the JPEG manifest carries `frmln.lut` with `frmln.lutMix > 0`. Preview and developed JPEG use the same lattice, domain, tetrahedral branch, and mix; `.dng` is never modified. If the active LUT is missing or corrupt at load, the User LUT stage is disabled for the session with an `AccentAmber` diagnostic (base look remains, captures still succeed).
 
 ---
@@ -306,3 +308,43 @@ Keep the selected base visible when a user grade is active. The intensity slider
 - **AEB:** arming shows `AEB` in the shutter-row status and persists until disarmed. One shutter press runs a single-flight 3-frame RAW burst at `-1 / 0 / +1 EV` through the current still pipeline (three `.dng` + `.jpg` sets in `RAW+JPG`, three `.dng` in `RAW-ONLY`). During the burst a `CANCEL` chip appears above the deck; cancelling, turning AEB off mid-burst, or an error stops remaining frames and keeps completed ones (`_AEB-1`, `_AEB0`, `_AEB+1` suffixes; roll shows `AEB` pill). C2PA JPEG manifests add `frmln.aeb`.
 - **Intervalometer:** `Interval` integer `1–3600 s` (default `5`), `Shots` integer `1–999` (default `10`); `Start` arms and runs, `Stop` cancels. While running show status chip `INT 5s · 03/10` plus a countdown ring around the shutter button and keep the screen awake (`FLAG_KEEP_SCREEN_ON`). Each shot runs the full current still pipeline; a busy pipeline shifts the remaining schedule rather than overlapping or dropping shots. `Stop`, app background/`onPause`, screen-off, or camera disconnect cancels immediately, retains completed captures, clears armed state, and shows a notice; no background foreground service runs.
 - **Mutual exclusion:** arming `AEB` disarms `Intervalometer` and vice versa (light tick + no error); both share the single-flight capture lock.
+
+## Instrument grid contract
+
+This section governs every camera, gallery, editor, frame, settings and future utility surface. It takes precedence over older visual examples. The camera EV cell is the interaction standard. Build from the shared Compose controls in `modules/core-imaging/src/main/java/com/frmln/camera/ui/theme/`. Extend that module when a new control is needed.
+
+| Element | Required behavior |
+| --- | --- |
+| Plane | Fill the available width. Every adjacent pair of rectangular cells shares a single 1 dp GridLine. No exterior rounding, gaps between cells, shadows, blurred backgrounds or control gradients. Use `instrumentCell` or the camera hairline primitives. Keep photography, exported artwork, circular shutter rings and optical guides independent from control chrome. |
+| Action | Use `DeckKey` or an existing camera control. Reserve at least 48 dp for interaction. A selected cell combines an accent label, active surface and indicator. Never use color alone to indicate state. |
+| Readout | Use Inter micro-labels, tabular numerals and the shared telemetry face for metadata. Align label, tick ruler and value across a row. Put spacing inside cells. |
+| Accent | Pass the selected camera accent to the gallery and into the companion intent. The editor validates the palette, persists the last choice, and cycles it when the title is pressed. The exported logo keeps its own ink. |
+| Continuous adjustment | Use `VernierCell` and the camera's `VernierScale`. A 12 dp horizontal drag crosses one detent. Move the ticks under a fixed needle, vibrate on a changed step and stop at the bounds. Double-tap resets only this value. Expose range and set-progress semantics. A gesture adds at most one undo entry. Vertical motion scrolls the control area. |
+| Space and motion | Keep the photograph in view. Drag its lower seam vertically to change the editor deck height. Snap with the shared spring. Long-press a tool, drag over another grid cell and release to swap. Persist a permutation, reject corrupt orders, and leave the layout untouched on cancellation. |
+| Navigation | Keep roll and settings on opposite sides of the viewfinder. Swipe left on the roll grid to return. Preserve pager gestures in detail. Replace the action row in place for save choices. Back unwinds that choice before leaving the editor. |
+
+### Spreadsheet rules (mandatory, enforced by tests)
+
+1. **One table.** Every control on every screen is a cell of one spreadsheet-like grid. Nothing floats between rows, and no cell spans a partial column.
+2. **Four columns.** Every control row has exactly four equal cells (`DECK_COLUMNS`). Use `GridRow`, which throws when a row has any other count. Cell widths differ by at most 1 px so seams line up in every row.
+3. **One height.** Every control row is `CellHeight` (60 dp). Rows never shrink or grow with their content. Text that does not fit is shortened, never wrapped into a taller cell.
+4. **Fixed slots.** A command (Reset, Undo, Save, Cancel) keeps one slot per row family. A disabled command stays in its slot and is dimmed, it never disappears or moves. Fill spare slots with disabled cells, not gaps.
+5. **No hand-sized controls.** Do not use `weight`, `width`, `size` or `height` on a cell inside `GridRow`. Do not use `Row` for controls. Use `GridRow`.
+6. **Space is allocated, not left over.** Control rows take their fixed height first. The photograph takes all remaining height. No screen may leave an unused band below the grid. Tall panels scroll within a capped area, never below an empty area.
+7. **Same primitives everywhere.** Gallery detail, frame studio and editor use `DeckKey`, `VernierCell`, `GridRow` and `instrumentCell`. Text entry is a grid cell. Dialogs are full-bleed grid screens, never floating cards.
+8. **Same rows for the same job.** Save choices are always `Cancel | format | Override | Save copy`. Gallery detail is always `Back | n / total | view mode | signature` above `Edit | Frame | Share | Delete`.
+
+### UI change acceptance
+
+Every UI change must pass `GridRowTest` (four equal contiguous cells at every width, fixed `CellHeight`) and the `verifyInstrumentDeck` source rules (no stock text fields, buttons, switches or `Row`-based controls beside the grid). Add a case for each new row type. Compare screenshots of the camera, roll detail, frame studio and editor: seams must align and no row may have a different cell count or height.
+
+
+Run `./gradlew verifyInstrumentDeck ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug`. The deck check rejects stock sliders, rounded controls and decorative effects in UI source. Verify seams, readable values, different accents, tap, drag, cancel, reset, orientation, font scaling and Back on a running target. Record the views and any untested cases in the verification log. Source checks alone cannot establish visual or gesture behavior.
+
+## Film roll and editor deck
+
+Use the shared instrument grid below. The roll adapts its column count to available width. Keep format and look in a separate footer beneath each photograph. Detail has four equal actions for Edit, Frame, Share and Delete. Queued thumbnails support promotion and failed jobs support retry.
+
+The editor keeps the photograph above two rows of four tools. Source, Light, Color and Detail occupy the first row. Crop, Look, Upscale and Frame occupy the second. Orange indicates selection, with tabular values in the control modules. Within each tab, adjustment sliders sit in the row above the option keys. Hold to compare, pinch or drag to inspect the full-resolution render, and use 1:1 for exact source-pixel mapping (the overlay reports the rendered dimensions so upscale output is verifiable). Interactive previews are capped at 16 MP to stay below the hardware Canvas draw limit; upscaled interactive inspection uses the 1920 px preview source and labels itself `UPSCALE`/`PREVIEW`, while Save/Export always renders full resolution and reports the exported `W×H`, where the overlay reports the rendered dimensions so upscale output is verifiable. Save offers a new copy and conditionally offers Override for eligible exports.
+
+Spec Light, Spec Dark, Film Sheet and Minimal Overlay all use the Mono Pro typography style; legacy Dot Tech recipes migrate to Mono Pro. Optional location uses embedded coordinates. Hide unavailable fields. The camera maps focus taps through the viewfinder crop, then resumes continuous autofocus after three seconds unless capture or manual focus takes priority.

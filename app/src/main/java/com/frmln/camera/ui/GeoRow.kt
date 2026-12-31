@@ -1,18 +1,40 @@
 package com.frmln.camera.ui
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.core.net.toUri
+import com.frmln.camera.R
 
 @Composable
 internal fun GeoRow(
-    vm: CameraViewModel,
-    state: CameraUiState,
+    enabled: Boolean,
+    permitted: Boolean,
+    change: (Boolean) -> Unit,
 ) {
+    val context = LocalContext.current
     val launcher =
-        androidx.activity.compose.rememberLauncherForActivityResult(
-            androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
-            vm::geo,
-        )
-    Choice(if (state.geo)"Location / Approximate" else "Location / Off") {
-        if (state.geo)vm.geo(false) else launcher.launch(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            change(true)
+        }
+    Choice("LOCATION", if (enabled) "// YES" else "// NO") {
+        when {
+            enabled -> change(false)
+            permitted -> change(true)
+            else ->
+                launcher.launch(
+                    arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION),
+                )
+        }
+    }
+    if (enabled && !permitted) {
+        Choice(stringResource(R.string.allow_location)) {
+            val uri = "package:${context.packageName}".toUri()
+            val action = android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+            context.startActivity(android.content.Intent(action, uri))
+        }
     }
 }

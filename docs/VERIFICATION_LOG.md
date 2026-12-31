@@ -193,3 +193,56 @@ Street Mono changed both look and ratio. Long press reassigned GRID to HISTO and
 - Rapid background/foreground race (HOME/return twice during DNG save, GPU develop and readback) still published both signed files (`FRMLN_261230_224703_719_NEUT.jpg` `7,230,971` bytes, `.dng` `25,209,045` bytes) with `dng KeyStore Local`, `develop ms=773 encode ms=407`, `developed tier=FAST_GPU`, and `jpg KeyStore Local`. The final `saved` notice log line was not emitted for that race capture, unlike normal captures; both files were present and readable, and both were deleted after inspection. This notice-during-lifecycle-detach behavior is an observation to check separately and did not lose RAW or JPEG output.
 - Automated instrumentation against the minified signed release is still not runnable: temporary release-variant test attempts failed on R8-stripped test-runner dependencies (`androidx.tracing.Trace`, then `kotlin.LazyKt`). The temporary build/test keep-rule edits were reverted; signed-release coverage above is manual, alongside the full isolated debug `RenderTest` run.
 - After reverting temporary test overrides, `./gradlew assembleRelease --no-daemon` on the final tree succeeded; the rebuilt APK verified with APK Signature Scheme v2 against the same pinned certificate digest (`8100d899...`). RC5 release promotion remains blocked on the additional Adreno/Mali device gates above.
+
+## 2026-12-31 - Settings update checks
+
+- The A059 ran a separate debug-signed test app with a temporary HTTPS feed over USB. An RC4 fixture detected RC5 and followed a 302 asset redirect. A deliberately incorrect checksum triggered a verification error. Retry with the correct digest downloaded and verified the 73 MB APK. The cached file and source had identical SHA-256 hashes.
+- Install opened the system per-app install permission screen. Permission was left disabled and installation was not completed. Removed the test app and feed configuration. The installed RC5 package remained intact.
+- The public GitHub request returned 404 for the private repository. Authenticated desktop metadata confirmed the RC4 asset naming and SHA-256 format. Private token entry and authenticated download on Android remain untested.
+- JVM suite passed 53 tests including numeric version, channel, draft and asset validation. Android lint reported 0 errors and 45 warnings.
+- Debug and release builds, ktlint and Detekt passed. R8 emitted Kotlin metadata and rule warnings. The release APK verified with the expected signing certificate (8100d899).
+
+## 2026-12-31 - Camera quality RC6 through RC9
+
+- RC6 restored the updater on the RC5 renderer branch. Public release metadata returned RC4 with the expected APK and digest. No credentials requested.
+- RC7 added foreground location tracking. A059 preference round-trip passed. Physical GNSS accuracy and direction calibration remain unmeasured.
+- RC8 A059 test pair signed locally, including XMP and stds.exif. A 4096 x 3072 DNG stored optics at the root. Added an EXIF directory when absent and corrected JPEG focal-length serialization.
+- RC9 isolated debug, Nothing A059, Android 17. Rejected a shader keyword during the first run (5 of 13 failed), corrected it, then 14/14 instrumented tests passed including both shader paths, CPU comparison, signing, storage and persistence. Lighting-independent synthetic input, no network during the comparison. AC powered, battery 90% at setup, brightness 165, power saver off. Thermal status 0 at setup and 1 after testing. Background load uncontrolled (41% total sampled after). No affinity, power or brightness changes. No scheduling trace recorded, so elapsed times cannot establish a speed ranking.
+- RenderTest.compareShadowNoise, 256 x 192 fixed seed 42, same input and JPEG output quality. Two passes with reversed run order, 6/6 completed. Shadow standard deviation is the population statistic of green codes in a 96 x 160 flat patch. Edge contrast is the mean green difference across a fixed step. Elapsed nanoseconds include rendering and JPEG encoding.
+
+| Level | Elapsed ns | Mean | Shadow SD | Edge |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 30834740 | 67.47565104166667 | 6.6819334966181385 | 118.86875 |
+| Low | 26923854 | 67.6888671875 | 4.842816417349651 | 116.88125 |
+| Medium | 24255156 | 67.80872395833333 | 3.6991696614534293 | 115.575 |
+| Medium | 25514792 | 67.80872395833333 | 3.6991696614534293 | 115.575 |
+| Low | 27864635 | 67.6888671875 | 4.842816417349651 | 116.88125 |
+| Off | 28130469 | 67.47565104166667 | 6.6819334966181385 | 118.86875 |
+
+Low retains more step contrast than Medium. This is a synthetic noise comparison, with no claim of universal sharpness preservation. Repeat Off/Low/Medium and Medium/Low/Off on matched full-resolution captures with per-interval scheduling and thermal traces before drawing performance conclusions.
+
+## 2026-12-31 - RAW viewer and simplified settings, RC10 through RC12
+
+- A059 isolated debug app. Selected RAW on a signed 4096 x 3072 pair. Initial full-frame development took 3140 ms plus 274 ms encoding. After same-site binning the measured development was 750 ms plus 67 ms encoding. These are single observations on different frames, excluding I/O, UI and cache latency.
+- The first thumbnail test exposed a device layout with sensor strips at the TIFF root and RGB in the SubIFD. Updated the reader and writer to detect CFA photometric interpretation. Repeated capture verified 16-bit 4096 x 3072 CFA, 1024 x 768 RGB preview, EXIF lens model, 35 mm equivalent, XMP and stds.exif. Both files signed. The gallery detected C2PA signatures and produced a full-sized combined master. The full-size JPG path logged 3213 ms development and 256 ms encoding, a speed cost that needs more profiling.
+- Exercised RAW only, RAW + JPG, More settings and public release check on A059. A clean signed photo record cannot force a particular third-party attribution label. GPS coordinates were synthetic. Signed JPEG round-trip covered both hemispheres, altitude below sea level, UTC time, DOP, direction, processing method, XMP and software. No physical compass or satellite calibration was performed.
+- RC12 passed all 15 Android tests and 101 JVM tests. The Android tests used a separate app ID. No update was installed over the daily camera. A newer public release was unavailable, so public OTA installation is untested.
+- Final ktlintCheck, detekt, lintDebug, testDebugUnitTest and assembleRelease passed with project-local Gradle cache after missing shared cache metadata. Lint reported 0 errors and 48 warnings. R8 emitted Kotlin metadata and field rule warnings. The RC12 release APK (versionCode 14) verified against the expected signer. APK SHA-256 A1CADED7CC5F14F0448DE76A89166AB07209A563F3F4BC7B0A97582189CFADA7.
+
+## 2026-12-31 - Imaging, capture and editor qualification
+
+- The initial device run found a shader byte-order mark that forced CPU fallback and a zero-step ramp defect. Removed the mark, phased CPU sharpening against bilinear reconstruction, limited both passes to local channel bounds and blended low-contrast GPU ramps toward bilinear. The final A059 instrumentation run required GPU execution and passed eight tests covering edge/ramp, native bypass, scaling, paired read grants, atomic job recovery, imported inputs, synthetic shadows and frames. A second RAW crop probe also passed.
+- The A059 ran both GPU passes on a 4092 x 2728 photograph at 6138 x 4092 and 8184 x 5456. The signed editor exported the latter size and a local decoder verified its dimensions and software tag. Scaling preserves sampled structure and cannot restore missing scene information.
+- On each DNG, process the same native 512 x 512 center crop with the shared CPU developer, excluding 16 pixels at each edge. Compare standard deviation after a normalized diagonal difference filter in the lowest 35 percent of blurred gradient magnitudes selected once from Off. This is a noise proxy, not a calibrated sensor measurement. At ISO 8000, linear luminance residuals for Off / Low / Medium were 0.01123 / 0.00662 / 0.00357. Red-minus-luma residuals were 0.00377 / 0.00264 / 0.00228 and blue-minus-luma were 0.00305 / 0.00205 / 0.00172. The upper five percent of blurred gradients dropped by 5.4 and 9.0 percent respectively. At ISO 3716 the luminance residuals were 0.01312 / 0.00837 / 0.00530 with less than 0.1 percent change in strong gradients. The controlled GPU step test measured green-channel shadow deviations of 6.68 / 4.43 / 3.03 with edge contrast 118.87 / 115.89 / 113.79.
+- Fixed focus tap mapping, preview buffer resize and autofocus restoration. Camera diagnostics showed AUTO after tap and CONTINUOUS_PICTURE after three seconds. Signed RC16 captured, queued and published a pair. The roll showed signed status and opened the paired editor in fused mode. Shutter-to-handoff measured 1022 ms on this shot. This includes camera latency and does not establish buffer hold time.
+- The integrated debug gate and both release builds passed. Remaining hardware coverage includes extended burst responsiveness, hard process termination, service timeout, dynamic scenes during stacking and large RAW export memory pressure. Release shrinking reported Kotlin metadata warnings.
+
+## 2026-12-31 - RC17 shared instrument grid
+
+The first editor pass used separated buttons and linear sliders. The shared grid now drives editor tools and frame options. Camera EV shares its scale with all editor adjustments and LUT intensity. Gallery detail uses the same source selector, hairlines and accent. The app passes its palette choice to the editor.
+
+On the A059, a horizontal exposure drag reached +1.0 and one Undo returned to zero. Swapping Source and Color by long press moved both cells and reversing the drag restored the original order. Dragging the seam expanded the deck. Detail and Frame remained reachable. Device orientation, larger accessibility fonts and interrupted drags remain unverified.
+
+The final RC17 integrated gate passed the deck source check, formatting, static analysis, debug lint, 109 JVM tests and both debug and signed release builds. Both installed packages reported RC17. The camera used a 2048 x 1536 preview on the 47 mm lens. Gallery detail and the paired editor inherited the lime accent. Back returned to the roll and a leftward swipe restored the viewfinder. Local screenshots were kept out of version control.
+
+- RC18 grid pass on Nothing A059: editor, roll detail and frame studio use four-cell 60 dp GridRows. Editor Light and Frame tabs and roll detail captured with aligned seams and no unused band. Frame studio save row and device-name dialog use the same grid; camera permission screen converted. Gesture and save flows in the frame studio were not re-run.

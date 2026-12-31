@@ -20,13 +20,7 @@ import com.frmln.camera.camera.CameraCapabilityProbe
 import com.frmln.camera.camera.CameraProbeResult
 import com.frmln.camera.camera.CameraSessionController
 import com.frmln.camera.camera.CaptureStore
-import com.frmln.camera.gpu.AndroidGpuEnvironment
-import com.frmln.camera.gpu.EvictionScheduler
-import com.frmln.camera.gpu.GpuExecutor
-import com.frmln.camera.gpu.GpuResourceManager
 import com.frmln.camera.gpu.GpuState
-import com.frmln.camera.gpu.RendererCompatibilityStore
-import com.frmln.camera.gpu.SharedPreferencesStorage
 import com.frmln.camera.gpu.TRIM_COMPLETE_LEVEL
 import com.frmln.camera.gpu.WebGpuDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -45,31 +39,27 @@ private const val AUTO_METER_UI_INTERVAL_MS = 400L
  */
 @Suppress("TooManyFunctions")
 class CameraViewModel(application: Application) : AndroidViewModel(application) {
-    private val webGpuDispatcher = WebGpuDispatcher()
+    init {
+        com.frmln.camera.queue.DevelopQueueCoordinator.refresh(application)
+        com.frmln.camera.queue.DevelopQueueCoordinator.recover(application)
+    }
+
+    private val session = com.frmln.camera.queue.DevelopQueueCoordinator.session(application)
+    private val webGpuDispatcher = session.thread
+    private val gpuManager = session.manager
     private val audioEngine = MechanicalAudioEngine(application)
-    private val compatibilityStore =
-        RendererCompatibilityStore(
-            SharedPreferencesStorage(application.getSharedPreferences("renderer", 0)),
-        )
-    private val gpuManager =
-        GpuResourceManager(
-            environment = AndroidGpuEnvironment(application),
-            store = compatibilityStore,
-            executor = GpuExecutor { webGpuDispatcher.execute(it) },
-            scheduler =
-                EvictionScheduler { delayMs, block ->
-                    val future = webGpuDispatcher.schedule(delayMs, block)
-                    val cancel: () -> Unit = { future.cancel(false) }
-                    cancel
-                },
-            onState = ::reportGpuState,
-            log = { android.util.Log.i("FRMLN", it) },
-        )
+    internal val development = session.developer
     private val lifecycleObserver =
         LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> gpuManager.onForeground()
-                Lifecycle.Event.ON_STOP -> gpuManager.onBackground()
+                Lifecycle.Event.ON_START -> {
+                    com.frmln.camera.queue.DevelopQueueCoordinator.backgrounded = false
+                    gpuManager.onForeground()
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    com.frmln.camera.queue.DevelopQueueCoordinator.backgrounded = true
+                    gpuManager.onBackground()
+                }
                 else -> Unit
             }
         }
@@ -136,6 +126,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     var resumed by mutableStateOf(false)
     private val prefs = application.getSharedPreferences("capture", 0)
+    private val locationSettings = com.frmln.camera.location.LocationSettings(prefs)
     private val _uiState =
         MutableStateFlow(
             CameraUiState(
@@ -145,6 +136,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                             Tool.valueOf(it)
                         }.also { require(it.size == 2 && it.distinct().size == 2) }
                     }.getOrDefault(listOf(Tool.WB, Tool.GRID)),
+                noiseReduction =
+                    com.frmln.camera.gpu.NoiseReduction.entries
+                        .getOrNull(prefs.getInt("noiseReduction", 1)) ?: com.frmln.camera.gpu.NoiseReduction.LOW,
+                geo = locationSettings.enabled,
                 gridEnabled = prefs.getBoolean("grid", false),
                 assists =
                     Tool.entries
@@ -178,6 +173,15 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                         ?: android.os.Build.MODEL.uppercase(java.util.Locale.US),
             ),
         )
+
+    init {
+        viewModelScope.launch {
+            com.frmln.camera.queue.DevelopQueueCoordinator.published.collect {
+                _uiState.update { it.copy(notice = "JPG saved") }
+            }
+        }
+    }
+
     private var controller: CameraSessionController? = null
     private var activeTexture: SurfaceTexture? = null
     private val multiFrame =
@@ -188,13 +192,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             applyCameraState = { s -> controller?.update(s) },
             fireCapture = ::fireSingleCapture,
         )
-    private val store = CaptureStore(application, webGpuDispatcher.dispatcher)
+    private val store = CaptureStore(application)
     private val io = CoroutineScope(Dispatchers.IO)
 
     fun clearNotice() {
         _uiState.update { state ->
             val transient =
                 state.notice.endsWith("saved") ||
+                    state.notice.endsWith("queued") ||
                     state.notice.startsWith("Switch MODE") ||
                     state.notice.startsWith("LENS ")
             if (transient) state.copy(notice = "") else state
@@ -227,18 +232,31 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private val location = com.frmln.camera.camera.LocationProvider(application)
+    private val location = com.frmln.camera.location.LocationTracker(application)
+    private var foreground = false
+
+    fun locationLifecycle(started: Boolean) {
+        foreground = started
+        _uiState.update { it.copy(precisePermission = location.permitted()) }
+        location.refresh(started && _uiState.value.geo)
+    }
+
+    fun setNoiseReduction(index: Int) {
+        val level = com.frmln.camera.gpu.NoiseReduction.entries[index]
+        prefs.edit { putInt("noiseReduction", index) }
+        _uiState.update { it.copy(noiseReduction = level) }
+    }
 
     fun geo(enabled: Boolean) {
+        locationSettings.enabled = enabled
         _uiState.update { it.copy(geo = enabled) }
-        location.refresh(enabled)
+        locationLifecycle(foreground)
     }
 
     fun attach(texture: SurfaceTexture) {
         activeTexture = texture
         detach(keepTexture = true)
         val state = _uiState.value
-        location.refresh(state.geo)
         if (state.capabilities?.largestRawSize == null) return
         _uiState.update { it.copy(notice = "", captureProgress = 0f, processingProgress = 0f) }
         controller =
@@ -269,7 +287,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun detach(keepTexture: Boolean = false) {
         multiFrame.cancelAll()
         if (!keepTexture) activeTexture = null
-        location.refresh(false)
         controller?.close()
         controller = null
         _uiState.update { it.copy(busy = false) }
@@ -459,6 +476,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    init {
+        viewModelScope.launch { session.state.collect { reportGpuState(it) } }
+    }
+
     private fun reportGpuState(state: GpuState) {
         val next =
             if (state is GpuState.Unavailable) {
@@ -474,6 +495,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(gpuState = GpuState.Testing) }
         viewModelScope.launch(webGpuDispatcher.dispatcher) {
             gpuManager.start()
+            reportGpuState(session.state.value)
         }
     }
 
@@ -667,7 +689,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             camera.shoot(state.copy(gps = location.fresh()), gpuManager, baseTimestamp, aebOffset)
-            location.refresh(state.geo)
         }
     }
 
@@ -677,10 +698,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         ProcessLifecycleOwner.get().lifecycle.removeObserver(lifecycleObserver)
         getApplication<Application>().unregisterComponentCallbacks(componentCallbacks)
         super.onCleared()
-        webGpuDispatcher.execute {
-            gpuManager.close()
-            webGpuDispatcher.close()
-        }
+        gpuManager.onBackground()
     }
 
     private companion object {

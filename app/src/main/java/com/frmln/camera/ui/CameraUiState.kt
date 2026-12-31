@@ -39,29 +39,6 @@ enum class VolumeUpFunction(val label: String) {
     LOOK("LOOK"),
 }
 
-@Suppress("MagicNumber")
-enum class UiAccentTheme(
-    val label: String,
-    val colorArgb: Long,
-) {
-    ORANGE("FRMLN Orange", 0xFFFF5A1FL),
-    BONE("Bone White", 0xFFF2F2F0L),
-    AMBER("Tungsten Amber", 0xFFFF9500L),
-    LIME("Optic Lime", 0xFFC8F542L),
-    SIGNAL("Signal Green", 0xFF34C759L),
-    COBALT("Cobalt", 0xFF2F8BFFL),
-    ROSE("Quartz Rose", 0xFFF49AC2L),
-}
-
-enum class LookId(val label: String) {
-    NEUT("NEUT"),
-    CHRM("CHRM"),
-    MONO("MONO"),
-    ;
-
-    fun next(): LookId = entries[(ordinal + 1) % entries.size]
-}
-
 /**
  * 6-step frameline crop ratio ladder (docs/UI_SPEC.md §5).
  */
@@ -148,6 +125,8 @@ data class CameraUiState(
     val isoDisplay: String = "400",
     val focusDisplay: String = "AUTO",
     val c2paStatus: C2paBadgeStatus = C2paBadgeStatus.UNSIGNED,
+    val precisePermission: Boolean = false,
+    val noiseReduction: com.frmln.camera.gpu.NoiseReduction = com.frmln.camera.gpu.NoiseReduction.LOW,
     val geo: Boolean = false,
     val gps: android.location.Location? = null,
     val cube: Cube? = null,

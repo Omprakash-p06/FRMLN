@@ -20,12 +20,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,13 +31,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringArrayResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.frmln.camera.BuildConfig
+import com.frmln.camera.R
 import com.frmln.camera.audio.HapticFeedbackController
 import com.frmln.camera.gpu.GpuState
 import com.frmln.camera.ui.theme.FrmlnColors
@@ -86,24 +86,22 @@ internal fun SettingsCurtainSheet(
             HorizontalHairline()
             FormatSection(selected = state.captureFormat, accent = accent, onSelect = vm::setCaptureFormat)
             HorizontalHairline()
-            LookSectionRow(state.look, accent, vm::setLook)
-            HorizontalHairline()
-            GeoRow(vm, state)
-            Choice("User LUT") { vm.panel("LUT") }
-            HorizontalHairline()
-            SettingsOptionRow(
-                title = "VOLUME UP",
-                options = VolumeUpFunction.entries.map { it.label },
-                selectedIndex = VolumeUpFunction.entries.indexOf(state.volumeUpFunction),
-                accent = accent,
-                onSelectIndex = { idx -> vm.setVolumeUpFunction(VolumeUpFunction.entries[idx]) },
+            if (state.captureFormat == CaptureFormat.RAW_JPG) {
+                LookSectionRow(state.look, accent, vm::setLook)
+                HorizontalHairline()
+                NoiseRow(state.noiseReduction.ordinal, accent, vm::setNoiseReduction)
+            }
+            GeoRow(state.geo, state.precisePermission, vm::geo)
+            SoundRow()
+            ScheduleRow()
+            AdvancedControls(
+                state,
+                onLut = { vm.panel("LUT") },
+                onVolume = vm::setVolumeUpFunction,
+                onAccent = vm::setAccentTheme,
+                onRetest = vm::retestGpu,
             )
-            HorizontalHairline()
-            AccentColorSection(selected = state.accentTheme, onSelect = vm::setAccentTheme)
-            HorizontalHairline()
-            GpuRendererRow(state.gpuState, accent, vm::retestGpu)
-            HorizontalHairline()
-            DeveloperCreditFooter(accent = accent)
+            AppDetails(accent)
         }
     }
 
@@ -170,7 +168,7 @@ private fun KeepShootingHandle(onDismiss: () -> Unit) {
                 Modifier
                     .width(72.dp)
                     .height(3.5.dp)
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(RectangleShape)
                     .background(FrmlnColors.TextPrimary),
         )
     }
@@ -396,7 +394,10 @@ private fun GpuRendererRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column {
-            Text(text = "GPU RENDERER", style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextSecondary))
+            Text(
+                text = "GPU RENDERER",
+                style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextSecondary),
+            )
             Spacer(modifier = Modifier.height(5.dp))
             Text(
                 text = detail,
@@ -480,27 +481,100 @@ private fun DeviceNameEditDialog(
     onDismiss: () -> Unit,
 ) {
     var draft by remember(initial) { mutableStateOf(initial) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = FrmlnColors.ModuleSurface,
-        title = { Text("Device Name", color = FrmlnColors.TextPrimary) },
-        text = {
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it.take(48) },
-                singleLine = true,
-                placeholder = { Text("Camera or device name", color = FrmlnColors.TextMuted) },
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(draft) }) {
-                Text("Save", color = accent)
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        androidx.compose.foundation.layout.Column(Modifier.background(FrmlnColors.DeepBlack)) {
+            com.frmln.camera.ui.theme.TextCell(draft, "Camera or device name", 48) { draft = it }
+            com.frmln.camera.ui.theme.GridRow {
+                com.frmln.camera.ui.theme.DeckKey("Cancel", accent = accent) { onDismiss() }
+                com.frmln.camera.ui.theme.EmptyCell()
+                com.frmln.camera.ui.theme.EmptyCell()
+                com.frmln.camera.ui.theme.DeckKey("Save", active = true, accent = accent) { onSave(draft) }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = FrmlnColors.TextSecondary)
-            }
-        },
+        }
+    }
+}
+
+@Composable
+private fun AppDetails(accent: Color) {
+    UpdateRow(accent)
+    HorizontalHairline()
+    DeveloperCreditFooter(accent = accent)
+}
+
+@Composable
+private fun VolumeRow(
+    selected: VolumeUpFunction,
+    accent: Color,
+    onSelect: (VolumeUpFunction) -> Unit,
+) {
+    SettingsOptionRow(
+        title = stringResource(R.string.volume_action),
+        options = VolumeUpFunction.entries.map { it.label },
+        selectedIndex = VolumeUpFunction.entries.indexOf(selected),
+        accent = accent,
+        onSelectIndex = { idx -> onSelect(VolumeUpFunction.entries[idx]) },
     )
+}
+
+@Composable
+private fun NoiseRow(
+    selected: Int,
+    accent: Color,
+    onSelect: (Int) -> Unit,
+) {
+    SettingsOptionRow(
+        title = stringResource(R.string.noise_title),
+        options = stringArrayResource(R.array.noise_levels).toList(),
+        selectedIndex = selected,
+        accent = accent,
+        onSelectIndex = onSelect,
+    )
+}
+
+@Composable
+private fun AdvancedControls(
+    state: CameraUiState,
+    onLut: () -> Unit,
+    onVolume: (VolumeUpFunction) -> Unit,
+    onAccent: (UiAccentTheme) -> Unit,
+    onRetest: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val accent = Color(state.accentTheme.colorArgb)
+    Choice(
+        stringResource(R.string.more_controls),
+        trailing = stringResource(if (expanded) R.string.controls_hide else R.string.controls_show),
+    ) { expanded = !expanded }
+    if (expanded) {
+        if (state.captureFormat == CaptureFormat.RAW_JPG) {
+            Choice("User LUT", action = onLut)
+        }
+        HorizontalHairline()
+        VolumeRow(state.volumeUpFunction, accent, onVolume)
+        HorizontalHairline()
+        AccentColorSection(selected = state.accentTheme, onSelect = onAccent)
+        HorizontalHairline()
+        GpuRendererRow(state.gpuState, accent, onRetest)
+    }
+}
+
+@Composable
+private fun SoundRow() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { context.getSharedPreferences("audio", 0) }
+    var enabled by remember { mutableStateOf(prefs.getBoolean("effects", true)) }
+    Choice("SOUND EFFECTS", if (enabled) "// YES" else "// NO") {
+        enabled = !enabled
+        prefs.edit().putBoolean("effects", enabled).apply()
+    }
+}
+
+@Composable
+private fun ScheduleRow() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var index by remember { mutableStateOf(com.frmln.camera.queue.DevelopQueueCoordinator.mode(context).ordinal) }
+    Choice("DEVELOP", listOf("// INSTANT", "// SMART 4S", "// BATCH 15S")[index]) {
+        index = (index + 1) % 3
+        context.getSharedPreferences("develop", 0).edit().putInt("mode", index).apply()
+    }
 }

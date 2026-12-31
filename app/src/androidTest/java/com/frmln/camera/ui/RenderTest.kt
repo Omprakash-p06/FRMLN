@@ -302,6 +302,51 @@ class RenderTest {
         return file
     }
 
+    @Test fun compareShadowNoise() {
+        val raw = syntheticRaw(256, 192)
+        val target = File.createTempFile("shadow", ".jpg", context.cacheDir)
+        val random = java.util.Random(42)
+        val data = java.nio.ByteBuffer.allocate(256 * 192 * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        repeat(256 * 192) {
+            val signal = if (it % 256 < 128) 60 else 500
+            data.putShort((signal + random.nextGaussian() * 12).toInt().toShort())
+        }
+        raw.writeBytes(data.array())
+        try {
+            BandedDevelopEngine(context, false).use { gpu ->
+                gpu.verify()
+                val noise = mutableMapOf<Float, Double>()
+                for (k in listOf(0f, 0.45f, 0.75f, 0.75f, 0.45f, 0f)) {
+                    val p = renderParams(0)
+                    p[33] = 0.000144f
+                    p[44] = k
+                    val start = SystemClock.elapsedRealtimeNanos()
+                    gpu.render(raw, 256 to 192, Crop(0, 0, 256, 192), p, target, 64)
+                    val ns = SystemClock.elapsedRealtimeNanos() - start
+                    val bitmap = requireNotNull(android.graphics.BitmapFactory.decodeFile(target.path))
+                    val values = List(96 * 160) { bitmap.getPixel(16 + it % 96, 16 + it / 96) shr 8 and 255 }
+                    val mean = values.average()
+                    val sd = kotlin.math.sqrt(values.sumOf { (it - mean) * (it - mean) } / values.size)
+                    val edge =
+                        List(160) {
+                            val a = bitmap.getPixel(129, it + 16) shr 8 and 255
+                            val b = bitmap.getPixel(126, it + 16) shr 8 and 255
+                            a - b
+                        }.average()
+                    bitmap.recycle()
+                    Log.i("FRMLN", "shadow k=$k ns=$ns mean=$mean sd=$sd edge=$edge")
+                    check(edge > 30 && sd > 0)
+                    noise[k] = sd
+                }
+                check(noise.getValue(0f) > noise.getValue(0.45f))
+                check(noise.getValue(0.45f) > noise.getValue(0.75f))
+            }
+        } finally {
+            raw.delete()
+            target.delete()
+        }
+    }
+
     private fun renderParams(mix: Int): FloatArray {
         val p = FloatArray(50) + Directions.load(context, LookId.NEUT).data
         listOf(9, 10, 11, 12, 13, 16, 17, 18, 22, 26, 28, 40, 41, 42, 43).forEach { p[it] = 1f }

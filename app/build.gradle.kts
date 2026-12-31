@@ -47,6 +47,7 @@ fun escapedBuildConfig(
         .replace("\\", "\\\\")
         .replace("\"", "\\\"")
 
+val updateFeed = escapedBuildConfig("updateFeed", "FRMLN_UPDATE_FEED")
 val c2paTsaUrl = escapedBuildConfig("c2paTsaUrl", "FRMLN_C2PA_TSA_URL")
 val attestationBaseUrl = escapedBuildConfig("attestationBaseUrl", "FRMLN_ATTESTATION_BASE_URL")
 
@@ -58,8 +59,9 @@ android {
         applicationId = "com.frmln.camera"
         minSdk = 28 // Required by c2pa-android (API 28+) and androidx.webgpu (API 26+)
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.0.0-rc.5"
+        versionCode = 28
+        versionName = "1.0.0"
+        buildConfigField("String", "UPDATE_FEED", "\"$updateFeed\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -130,6 +132,9 @@ detekt {
 }
 
 dependencies {
+    implementation(project(":modules:core-imaging"))
+    implementation(project(":modules:editor"))
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
@@ -148,6 +153,7 @@ dependencies {
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20240303")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 }

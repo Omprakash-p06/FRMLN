@@ -30,8 +30,8 @@ class CpuDevelopKernelTest {
         h: Int,
     ): RawStripLoader =
         RawStripLoader { top, rows, out ->
-            for (i in 0 until rows + 20) {
-                val line = abs(top + i - 10)
+            for (i in 0 until rows + 32) {
+                val line = abs(top + i - 16)
                 val reflected = min(line, 2 * h - 2 - line)
                 System.arraycopy(raw, reflected * w, out, i * w, w)
             }

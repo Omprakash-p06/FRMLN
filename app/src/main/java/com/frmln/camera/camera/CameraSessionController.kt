@@ -22,7 +22,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.view.OrientationEventListener
 import android.view.Surface
-import com.frmln.camera.gpu.GpuState
+import com.frmln.camera.queue.DevelopQueueCoordinator
 import com.frmln.camera.ui.CameraMode
 import com.frmln.camera.ui.CameraUiState
 import com.frmln.camera.ui.advise
@@ -316,6 +316,21 @@ internal class CameraSessionController(
         handler.post(applyPendingUpdate)
     }
 
+    private val resumeContinuousFocus =
+        Runnable {
+            if (closed || session == null) return@Runnable
+            if (meter != null && shot == null) {
+                runCatching {
+                    if (state.focus < 0) {
+                        val cancel = request().apply { set(CaptureRequest.CONTROL_AF_TRIGGER, 2) }
+                        session?.capture(cancel.build(), feedback, handler)
+                    }
+                    meter = null
+                    repeatPreview()
+                }.onFailure { retry(it) }
+            }
+        }
+
     fun focus(
         u: Float,
         v: Float,
@@ -324,16 +339,29 @@ internal class CameraSessionController(
             val a = caps.activeArray ?: return@post
             if (session == null || shot != null) return@post
             val side = minOf(a.width, a.height) / 12
-            val x = if (caps.sensorOrientationDeg == 90) v else 1 - v
-            val y = if (caps.sensorOrientationDeg == 90) 1 - u else u
+            val (x, y) =
+                when (caps.sensorOrientationDeg) {
+                    90 -> v to 1 - u
+                    180 -> 1 - u to 1 - v
+                    270 -> 1 - v to u
+                    else -> u to v
+                }
             meter =
                 MeteringRectangle(
-                    a.left + (x * (a.width - side)).toInt(), a.top + (y * (a.height - side)).toInt(), side, side, 1000,
+                    a.left + (x * a.width - side / 2).toInt().coerceIn(0, a.width - side),
+                    a.top + (y * a.height - side / 2).toInt().coerceIn(0, a.height - side),
+                    side,
+                    side,
+                    1000,
                 )
             runCatching {
                 repeatPreview()
-                val q = request().apply { set(CaptureRequest.CONTROL_AF_TRIGGER, 1) }
-                session?.capture(q.build(), feedback, handler)
+                handler.removeCallbacks(resumeContinuousFocus)
+                handler.postDelayed(resumeContinuousFocus, 3000L)
+                if (state.focus < 0) {
+                    val q = request().apply { set(CaptureRequest.CONTROL_AF_TRIGGER, 1) }
+                    session?.capture(q.build(), feedback, handler)
+                }
             }.onFailure { retry(it) }
         }
     }
@@ -348,9 +376,12 @@ internal class CameraSessionController(
         val tag = listOf(1, 6, 3, 8)[rotation / 90]
         val pressed = android.os.SystemClock.elapsedRealtime()
         handler.post {
-            val manager = gpu.takeIf { !value.isRawOnly && value.gpuState is GpuState.Ready }
+            val manager = gpu.takeIf { !value.isRawOnly }
             val pending = CaptureStore.Shot(value, c, tag, dimensions, manager, baseTimestamp, aebOffset)
             when {
+                !com.frmln.camera.queue.enoughSpace(
+                    android.os.StatFs(context.filesDir.path).availableBytes,
+                ) -> notify("Free 500 MB to shoot", false, false)
                 session == null -> notify("Camera unavailable", false, false)
                 shot == null && writing < 2 -> {
                     begin(pending)
@@ -369,6 +400,7 @@ internal class CameraSessionController(
     private fun begin(pending: CaptureStore.Shot) {
         val value = pending.state
         started = android.os.SystemClock.elapsedRealtime()
+        DevelopQueueCoordinator.cadence.started()
         shot = pending
         triggerFrame = Long.MAX_VALUE
         runCatching {
@@ -442,6 +474,7 @@ internal class CameraSessionController(
             return
         }
         raw = null
+        shot = null
         reset()
         writing++
         val handoff = android.os.SystemClock.elapsedRealtime() - started
@@ -460,6 +493,7 @@ internal class CameraSessionController(
                     android.util.Log.e("FRMLN", "Write failed", it)
                     "Save failed"
                 }
+            flushed()
             frame.delete()
             handler.post {
                 writing--
@@ -471,13 +505,21 @@ internal class CameraSessionController(
         }
     }
 
+    private fun flushed() =
+        DevelopQueueCoordinator.cadence.flushed(
+            android.os.SystemClock.elapsedRealtime(),
+            DevelopQueueCoordinator.mode(context),
+        )
+
     private fun reset() {
+        if (shot != null)flushed()
         result = null
         shot = null
         triggerFrame = Long.MAX_VALUE
         fired = false
         raw?.delete()
         raw = null
+        handler.removeCallbacks(resumeContinuousFocus)
         meter = null
         if (session != null) {
             runCatching {

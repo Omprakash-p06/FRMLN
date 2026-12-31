@@ -2,4 +2,5 @@
 <paths>
     <cache-path name="shared" path="share/" />
     <cache-path name="combined" path="combined/" />
+    <cache-path name="updates" path="updates/" />
 </paths>

@@ -11,16 +11,6 @@ import android.hardware.camera2.CaptureResult as R
 
 private fun ColorSpaceTransform.rows() = Array(3) { i -> DoubleArray(3) { j -> getElement(j, i).toDouble() } }
 
-private fun kelvin(id: Int?) =
-    when (id) {
-        3, 17 -> 2856.0
-        1, 4, 9, 20 -> 5500.0
-        2 -> 4000.0
-        11, 22 -> 7500.0
-        23 -> 5003.0
-        else -> 6500.0
-    }
-
 private fun C.profile(first: Boolean): Profile? {
     val cm = get(if (first)C.SENSOR_COLOR_TRANSFORM1 else C.SENSOR_COLOR_TRANSFORM2) ?: return null
     val cc = get(if (first)C.SENSOR_CALIBRATION_TRANSFORM1 else C.SENSOR_CALIBRATION_TRANSFORM2)

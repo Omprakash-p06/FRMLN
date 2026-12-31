@@ -139,7 +139,7 @@ Every formula and decision tree in SRS §9 has exactly one owner module and a ma
 - [ ] `grade.wgsl` handles exposure push, M, the §9.7 scalar sigmoid and bounded direction, IEC sRGB encoding, optional encoded table, mix and histogram. Phase 1 may evaluate NEUT analytically. Phase 2 shares the generated recipe and table across renderers.
 - [ ] `assets/shaders/spatial.wgsl`: create Phase 1 placeholder file (required by README layout) with a pass-through compute entry point so Phase 2 only fills kernels.
 - [ ] `JpegExifWriter.kt` + `ExifApp1Guard.kt` + `ExifTagEncoder.kt` + `JpegSegmentRewriter.kt`:
-  - Encode stitched RGB bands as JPEG (quality 95 default from `CaptureConfig`; 4:4:4 or 4:2:0 depending on encoder) into memory/temp file; then rewrite segments:
+  - Encode stitched RGB bands as JPEG (quality 98 shared by GPU and CPU developers; 4:4:4 or 4:2:0 depending on encoder) into memory/temp file; then rewrite segments:
   - `ExifTagEncoder`: TIFF little-endian header (`II*\0`), IFD0 (Make, Model, Orientation, Software = `FRMLN <versionName>`, DateTime, ExifIFDPointer, GPSIFDPointer when present), Exif IFD (`ExifVersion = "0232"`, `DateTimeOriginal`, `OffsetTimeOriginal` `+HH:MM`, `ExposureTime` RATIONAL, `FNumber` RATIONAL, `ISOSpeedRatings` SHORT, `FocalLength` RATIONAL, `FocalLengthIn35mmFilm` SHORT, `ExposureBiasValue` SRATIONAL, `WhiteBalance`, `ExposureProgram`, `MeteringMode`, `LightSource`), GPS IFD (optional lat/lon as unsigned DMS rationals + timestamp) and thumbnail omitted. All rationals validated (`denominator == 0 -> 1`; numerator clamped to uint32/sint32 range).
   - `ExifApp1Guard.encodeApp1(payload)` (include the six-byte Exif identifier): `require(payload.size + 2 <= 65535)`; overflow downgrade ladder implemented in `buildExifTiff(fields, policy = DROP_OPTIONAL)`: drop thumbnail (if any), MakerNote, UserComment/ImageDescription, GPS block, then descriptive tags; assert mandatory set remains; final check throws if still over (never emits invalid segment).
   - `JpegSegmentRewriter.rewrite(jpegBytes, app1Segment)`: walk JPEG markers, replace/insert APP1 (`FFE1`) immediately after SOI/APP0, copy all other segments byte-for-byte (including APP11 JUMBF C2PA manifests), write SOS + scan bytes verbatim; preserve EOI.
@@ -328,3 +328,11 @@ Never print, paste, or commit secret values or `gho_*` tokens. On Windows PowerS
 - **Native 50 MP Ultra-High-Resolution RAW Toggle:** Surface an optional maximum-resolution RAW toggle strictly on devices advertising `REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR` + `RAW_SENSOR` in `MAXIMUM_RESOLUTION_STREAM_CONFIGURATION_MAP`.
 - **Tier 2 Public C2PA Attestation Backend:** Provision short-lived leaf certificates chained to a C2PA Trust List root via Android Key Attestation CSRs.
 
+
+## RC16 integration and repeatable checks
+
+The shared imaging module contains the developer, shaders, frame renderer, fusion and scaling code. The camera owns capture, queue recovery and signing. The independently installed editor owns the recipe workspace. Build both application release targets together.
+
+Run the debug gate across all modules. For hardware checks install the debug camera and its instrumentation package under a separate application ID. Provide optional sample.dng and sample.jpg in its private files directory. ImagingProbeTest exercises a 512-pixel native Bayer crop, writes big-endian linear Y, R-Y and B-Y triples for each noise setting, and exports both scale factors. Set the instrumentation argument requireGpu to true for GPU acceptance. RenderTest.compareShadowNoise verifies monotonic noise reduction against a known step. Keep samples, exports and device captures outside version control.
+
+Remaining device coverage includes service timeout and hard-kill recovery, multi-frame motion and long burst timing. The editor uses a full linear CPU buffer for RAW and a banded GPU upscaler. Peak allocation and scrub latency must be measured separately from shader time.

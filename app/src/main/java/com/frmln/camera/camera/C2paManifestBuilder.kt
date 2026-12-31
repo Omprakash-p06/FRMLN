@@ -20,6 +20,7 @@ internal object C2paManifestBuilder {
         val lutMix: Int = 0,
         val aebOffset: Int? = null,
         val combinedRawJpg: Boolean = false,
+        val exif: Map<String, String> = emptyMap(),
         val appVersion: String = BuildConfig.VERSION_NAME,
     )
 
@@ -80,7 +81,7 @@ internal object C2paManifestBuilder {
 
         val agent =
             jsonObject(
-                "name" to jsonString("FRMLN"),
+                "name" to jsonString("FRMLN Camera"),
                 "version" to jsonString(spec.appVersion),
             )
         val assertion =
@@ -89,10 +90,16 @@ internal object C2paManifestBuilder {
                 "data" to jsonObject("actions" to jsonArray(actions)),
             )
 
+        val assertions = mutableListOf(assertion)
+        if (spec.exif.isNotEmpty()) {
+            val fields = spec.exif.map { (key, value) -> key to jsonString(value) }
+            assertions += jsonObject("label" to jsonString("stds.exif"), "data" to jsonObjectList(fields))
+        }
         return jsonObject(
+            "claim_generator" to jsonString("FRMLN_Camera/${spec.appVersion}"),
             "claim_generator_info" to jsonArray(listOf(agent)),
             "title" to jsonString(spec.fileName),
-            "assertions" to jsonArray(listOf(assertion)),
+            "assertions" to jsonArray(assertions),
         )
     }
 

@@ -7,4 +7,30 @@
     <string name="permission_not_now">Not now</string>
     <string name="raw_unsupported_banner">RAW capture is not supported on this device</string>
     <string name="gpu_unavailable_chip">GPU unavailable — RAW only</string>
+    <string name="location_off">Save photo location · Off</string>
+    <string name="location_on">Save photo location · Precise</string>
+    <string name="location_paused">Location paused · Precise access needed</string>
+    <string name="volume_action">VOLUME UP BUTTON</string>
+    <string name="noise_title">LOW-LIGHT NOISE REDUCTION · JPG</string>
+    <string-array name="noise_levels">
+        <item>Off</item>
+        <item>Low</item>
+        <item>Medium</item>
+    </string-array>
+    <string name="preview_unavailable">Preview unavailable</string>
+    <string name="more_controls">More settings</string>
+    <string name="controls_hide">Hide</string>
+    <string name="controls_show">Show</string>
+    <string name="custom_lut">Custom colour profile (LUT)</string>
+    <string name="photo_pair">RAW + JPG</string>
+    <string name="photo_raw">RAW only</string>
+    <string name="processing">PHOTO PROCESSING</string>
+    <string name="jpeg_style">JPG STYLE</string>
+    <string-array name="look_names">
+        <item>Neutral</item>
+        <item>Colour</item>
+        <item>Mono</item>
+    </string-array>
+    <string name="allow_location">Allow precise location in Settings</string>
+    <string name="pair_detail">Original + styled</string>
 </resources>
