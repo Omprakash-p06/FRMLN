@@ -71,6 +71,7 @@ import com.frmln.camera.ui.UiAccentTheme
 import com.frmln.camera.ui.theme.CellHeight
 import com.frmln.camera.ui.theme.DeckKey
 import com.frmln.camera.ui.theme.EXTRA_ACCENT
+import com.frmln.camera.ui.theme.EmptyCell
 import com.frmln.camera.ui.theme.FrmlnColors
 import com.frmln.camera.ui.theme.FrmlnTextStyles
 import com.frmln.camera.ui.theme.FrmlnTypography
@@ -564,7 +565,17 @@ private fun ColumnScope.Workspace(
                         adjust("Color NR")
                         adjust("Grain")
                     }
-                "Source" ->
+                "Source" -> {
+                    GridRow {
+                        if (recipe.mode == SourceMode.DNG_JPG_FUSED) {
+                            adjust("Fusion")
+                        } else {
+                            EmptyCell()
+                        }
+                        EmptyCell()
+                        EmptyCell()
+                        EmptyCell()
+                    }
                     GridRow {
                         val paired = d.initial.mode == SourceMode.DNG_JPG_FUSED
                         SourceMode.entries.forEach { mode ->
@@ -578,13 +589,16 @@ private fun ColumnScope.Workspace(
                                 apply(recipe.copy(mode = mode))
                             }
                         }
-                        if (recipe.mode == SourceMode.DNG_JPG_FUSED) {
-                            adjust("Fusion")
-                        } else {
-                            DeckKey("Fusion", enabled = false) {}
-                        }
+                        EmptyCell()
                     }
+                }
                 "Crop" -> {
+                    GridRow {
+                        adjust("Straighten", "Angle")
+                        adjust("Crop")
+                        adjust("Pan X")
+                        adjust("Pan Y")
+                    }
                     listOf("Free", "4:3", "7:6", "1:1", "3:2", "16:9", "2:1", "Rotate").chunked(4).forEach { row ->
                         GridRow {
                             row.forEach { ratio ->
@@ -598,14 +612,14 @@ private fun ColumnScope.Workspace(
                             }
                         }
                     }
-                    GridRow {
-                        adjust("Straighten", "Angle")
-                        adjust("Crop")
-                        adjust("Pan X")
-                        adjust("Pan Y")
-                    }
                 }
                 "Look" -> {
+                    GridRow {
+                        adjust("Look intensity", "Mix")
+                        EmptyCell()
+                        EmptyCell()
+                        EmptyCell()
+                    }
                     GridRow {
                         listOf("None", "NEUT", "CHRM", "MONO").forEach { look ->
                             DeckKey(look, active = recipe.look == look) { apply(recipe.copy(look = look)) }
@@ -620,16 +634,23 @@ private fun ColumnScope.Workspace(
                             cube = null
                             if (recipe.look == "Imported") apply(recipe.copy(look = "None"))
                         }
-                        adjust("Look intensity", "Mix")
+                        EmptyCell()
                     }
                 }
-                "Upscale" ->
+                "Upscale" -> {
+                    GridRow {
+                        adjust("Upscale sharpness", "Sharp")
+                        EmptyCell()
+                        EmptyCell()
+                        EmptyCell()
+                    }
                     GridRow {
                         listOf(1f, 1.5f, 2f).forEach { scale ->
                             DeckKey("${scale}x", active = recipe.factor == scale) { apply(recipe.copy(factor = scale)) }
                         }
-                        adjust("Upscale sharpness", "Sharp")
+                        EmptyCell()
                     }
+                }
                 "Frame" -> {
                     GridRow {
                         DeckKey("Off", active = !recipe.branded) { apply(recipe.copy(branded = false)) }
