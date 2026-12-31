@@ -5,12 +5,8 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -23,7 +19,6 @@ import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.frmln.camera.ui.theme.FrmlnColors
 import com.frmln.camera.ui.theme.FrmlnTextStyles
 import com.frmln.camera.update.Release
 import com.frmln.camera.update.UpdateClient
@@ -37,8 +32,8 @@ import java.io.File
 import java.io.IOException
 
 internal data class UpdateState(
-    val message: String = "Check for a newer version of FRMLN",
-    val action: String = "CHECK FOR UPDATES",
+    val message: String = "",
+    val action: String = "CHECK",
     val release: Release? = null,
     val apk: File? = null,
 )
@@ -61,14 +56,14 @@ internal class UpdateViewModel(application: Application) : AndroidViewModel(appl
                             UpdateState("You’re up to date")
                         } else {
                             val size = next.bytes / BYTES_PER_MB
-                            UpdateState("v${next.version} available · $size MB", "DOWNLOAD APK", next)
+                            UpdateState("v${next.version} available · $size MB", "DOWNLOAD", next)
                         }
                     } else {
                         val file =
                             withContext(io) {
                                 client.download(release) { state.value = UpdateState("Downloading $it%", "") }
                             }
-                        UpdateState("Verified v${release.version}", "INSTALL UPDATE", release, file)
+                        UpdateState("Verified v${release.version}", "INSTALL", release, file)
                     }
                 } catch (_: IOException) {
                     UpdateState("Update unavailable. Check your connection and storage.", "RETRY")
@@ -124,21 +119,16 @@ internal fun UpdateRow(
 ) {
     val state by vm.state.collectAsState()
     val context = LocalContext.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp)) {
-        Text("APP UPDATES", style = FrmlnTextStyles.MicroLabel, color = FrmlnColors.TextSecondary)
-        Text(state.message, style = FrmlnTextStyles.Telemetry, color = FrmlnColors.TextPrimary)
-        if (state.action.isNotEmpty()) {
-            Row {
-                TextButton(onClick = {
-                    when {
-                        state.apk != null -> vm.install(context)
-                        else -> vm.runUpdate()
-                    }
-                }) { Text(state.action, color = accent) }
-                if (state.release != null) {
-                    TextButton(onClick = vm::reset) { Text("DISMISS", color = FrmlnColors.TextSecondary) }
-                }
-            }
-        }
+    Choice("APP UPDATES", "// " + state.action.ifEmpty { "WAIT" }, accent = accent) {
+        if (state.apk != null) vm.install(context) else vm.runUpdate()
     }
+    if (state.message.isNotEmpty()) {
+        Text(
+            state.message,
+            style = FrmlnTextStyles.MicroLabel,
+            color = accent,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+        )
+    }
+    if (state.release != null) Choice("DISMISS", action = vm::reset)
 }

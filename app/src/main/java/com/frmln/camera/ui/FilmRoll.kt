@@ -446,7 +446,7 @@ private fun RollDetailView(
         HorizontalHairline()
         HorizontalPager(
             state = pager,
-            beyondViewportPageCount = 1,
+            beyondViewportPageCount = 0,
             modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
         ) { index ->
             RollDetailPage(
@@ -994,7 +994,7 @@ private fun Photo(
 ) = key(uri, raw) {
     var scale by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
-    val requestedEdge = if (!raw && allowFullResZoom && scale > 1.45f) FULL_RES_EDGE else edge
+    val requestedEdge = if (allowFullResZoom && (raw || scale > 1.45f)) FULL_RES_EDGE else edge
     val (image, failed) = previewImage(uri, requestedEdge, raw)
     val transform =
         rememberTransformableState { zoom, delta, _ ->

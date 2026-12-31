@@ -95,6 +95,7 @@ internal fun SettingsCurtainSheet(
                 NoiseRow(state.noiseReduction.ordinal, accent, vm::setNoiseReduction)
             }
             GeoRow(state.geo, state.precisePermission, vm::geo)
+            SoundRow()
             AdvancedControls(
                 state,
                 onLut = { vm.panel("LUT") },
@@ -102,7 +103,6 @@ internal fun SettingsCurtainSheet(
                 onAccent = vm::setAccentTheme,
                 onRetest = vm::retestGpu,
             )
-            HorizontalHairline()
             AppDetails(accent)
         }
     }
@@ -272,8 +272,8 @@ private fun FormatSection(
             horizontalArrangement = Arrangement.spacedBy(28.dp),
         ) {
             FormatOption(
-                title = stringResource(R.string.photo_pair),
-                subtitle = stringResource(R.string.pair_detail),
+                title = "FRMLN",
+                subtitle = "DNG + JPG",
                 isSelected = selected == CaptureFormat.RAW_JPG,
                 accent = accent,
                 onClick = {
@@ -282,8 +282,8 @@ private fun FormatSection(
                 },
             )
             FormatOption(
-                title = stringResource(R.string.photo_raw),
-                subtitle = "DNG",
+                title = "FRMLN",
+                subtitle = "RAW ONLY",
                 isSelected = selected == CaptureFormat.RAW_ONLY,
                 accent = accent,
                 onClick = {
@@ -330,8 +330,8 @@ private fun LookSectionRow(
     onSelect: (LookId) -> Unit,
 ) {
     SettingsOptionRow(
-        title = stringResource(R.string.jpeg_style),
-        options = stringArrayResource(R.array.look_names).toList(),
+        title = "JPG GRADE",
+        options = LookId.entries.map { it.label },
         selectedIndex = LookId.entries.indexOf(selected),
         accent = accent,
         onSelectIndex = { idx -> onSelect(LookId.entries[idx]) },
@@ -397,7 +397,7 @@ private fun GpuRendererRow(
     ) {
         Column {
             Text(
-                text = stringResource(R.string.processing),
+                text = "GPU RENDERER",
                 style = FrmlnTextStyles.MicroLabel.copy(color = FrmlnColors.TextSecondary),
             )
             Spacer(modifier = Modifier.height(5.dp))
@@ -561,7 +561,7 @@ private fun AdvancedControls(
     ) { expanded = !expanded }
     if (expanded) {
         if (state.captureFormat == CaptureFormat.RAW_JPG) {
-            Choice(stringResource(R.string.custom_lut), action = onLut)
+            Choice("User LUT", action = onLut)
         }
         HorizontalHairline()
         VolumeRow(state.volumeUpFunction, accent, onVolume)
@@ -569,5 +569,16 @@ private fun AdvancedControls(
         AccentColorSection(selected = state.accentTheme, onSelect = onAccent)
         HorizontalHairline()
         GpuRendererRow(state.gpuState, accent, onRetest)
+    }
+}
+
+@Composable
+private fun SoundRow() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { context.getSharedPreferences("audio", 0) }
+    var enabled by remember { mutableStateOf(prefs.getBoolean("effects", true)) }
+    Choice("SOUND EFFECTS", if (enabled) "// YES" else "// NO") {
+        enabled = !enabled
+        prefs.edit().putBoolean("effects", enabled).apply()
     }
 }

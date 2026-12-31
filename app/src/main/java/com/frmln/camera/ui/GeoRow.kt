@@ -20,13 +20,7 @@ internal fun GeoRow(
         rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             change(true)
         }
-    val label =
-        when {
-            !enabled -> R.string.location_off
-            permitted -> R.string.location_on
-            else -> R.string.location_paused
-        }
-    Choice(stringResource(label)) {
+    Choice("LOCATION", if (enabled) "// YES" else "// NO") {
         when {
             enabled -> change(false)
             permitted -> change(true)

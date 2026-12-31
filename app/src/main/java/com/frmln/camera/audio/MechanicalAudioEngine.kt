@@ -51,6 +51,7 @@ object MechanicalAudioMapper {
  * Non-blocking on main thread after preload; tracks loaded IDs and throttles rapid dial ticks.
  */
 class MechanicalAudioEngine(context: Context) : AutoCloseable {
+    private val preferences = context.getSharedPreferences("audio", Context.MODE_PRIVATE)
     private val pool: SoundPool =
         SoundPool.Builder()
             .setMaxStreams(MAX_STREAMS)
@@ -100,6 +101,7 @@ class MechanicalAudioEngine(context: Context) : AutoCloseable {
         cue: MechanicalCue,
         boundary: Boolean = false,
     ) {
+        if (!preferences.getBoolean("effects", true)) return
         val soundId = soundIds[cue]
         if (soundId == null || !isReadyToPlay(soundId, cue, boundary)) return
         lastStream[cue]?.let { pool.stop(it) }

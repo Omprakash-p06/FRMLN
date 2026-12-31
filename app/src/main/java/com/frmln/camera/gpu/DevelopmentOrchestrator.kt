@@ -28,9 +28,9 @@ internal class DevelopmentOrchestrator(
         edge: Int,
     ): Bitmap =
         lock.withLock {
-            val size = if (edge <= 0) 2048 else minOf(2048, edge)
+            val size = edge.coerceAtLeast(0)
             val dir = File(context.cacheDir, "dng_previews").apply { mkdirs() }
-            val file = File(dir, ThumbnailCache.key("neutral-v2:$uri", size) + ".jpg")
+            val file = File(dir, ThumbnailCache.key("neutral-v3:$uri", size) + ".jpg")
             val cached = if (file.exists()) BitmapFactory.decodeFile(file.path) else null
             if (cached != null) {
                 file.setLastModified(System.currentTimeMillis())
@@ -43,6 +43,7 @@ internal class DevelopmentOrchestrator(
                     negative.outputStream().use { input.copyTo(it) }
                 }
                 val result = develop(negative, size)
+                if (size == 0) return@withLock result
                 pending.outputStream().use { check(result.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
                 if (pending.renameTo(file)) ThumbnailCache.trim(dir, 128L * 1024 * 1024)
                 result
