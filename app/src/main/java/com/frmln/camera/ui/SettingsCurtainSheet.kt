@@ -96,6 +96,7 @@ internal fun SettingsCurtainSheet(
             }
             GeoRow(state.geo, state.precisePermission, vm::geo)
             SoundRow()
+            ScheduleRow()
             AdvancedControls(
                 state,
                 onLut = { vm.panel("LUT") },
@@ -580,5 +581,15 @@ private fun SoundRow() {
     Choice("SOUND EFFECTS", if (enabled) "// YES" else "// NO") {
         enabled = !enabled
         prefs.edit().putBoolean("effects", enabled).apply()
+    }
+}
+
+@Composable
+private fun ScheduleRow() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var index by remember { mutableStateOf(com.frmln.camera.queue.DevelopQueueCoordinator.mode(context).ordinal) }
+    Choice("DEVELOP", listOf("// INSTANT", "// SMART 4S", "// BATCH 15S")[index]) {
+        index = (index + 1) % 3
+        context.getSharedPreferences("develop", 0).edit().putInt("mode", index).apply()
     }
 }

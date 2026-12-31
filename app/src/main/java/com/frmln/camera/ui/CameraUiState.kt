@@ -53,8 +53,6 @@ enum class UiAccentTheme(
     ROSE("Quartz Rose", 0xFFF49AC2L),
 }
 
-
-
 /**
  * 6-step frameline crop ratio ladder (docs/UI_SPEC.md §5).
  */

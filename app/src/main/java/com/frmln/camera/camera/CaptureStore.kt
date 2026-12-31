@@ -9,17 +9,15 @@ import android.os.Build
 import android.provider.MediaStore
 import android.util.Size
 import com.frmln.camera.gpu.GpuResourceManager
+import com.frmln.camera.queue.DevelopQueueCoordinator
 import com.frmln.camera.ui.CameraUiState
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
-internal class CaptureStore(private val context: Context, private val gpu: CoroutineDispatcher) {
+internal class CaptureStore(private val context: Context) {
     @Volatile var status = com.frmln.camera.ui.C2paBadgeStatus.UNSIGNED
 
     private fun sign(
@@ -45,6 +43,7 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         val manager: GpuResourceManager?,
         val baseTimestamp: String? = null,
         val aebOffset: Int? = null,
+        val captured: java.time.ZonedDateTime = java.time.ZonedDateTime.now(),
     )
 
     private fun writeDng(
@@ -74,7 +73,7 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         onProgress: (Float) -> Unit = {},
     ): String = writer.withLock { writePair(raw, r, shot, onProgress) }
 
-    @Suppress("MagicNumber")
+    @Suppress("MagicNumber", "TooGenericExceptionCaught")
     private suspend fun writePair(
         raw: File,
         r: CaptureResult,
@@ -82,12 +81,13 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         onProgress: (Float) -> Unit,
     ): String {
         val (state, c) = shot
-        val metadata = captureMetadata(shot, r)
+        val metadata = captureMetadata(shot, r, shot.captured)
         val dimensions = shot.dimensions
         val manager = shot.manager
         val (width, height) = dimensions
         val ratio = state.ratio
-        val stamp = shot.baseTimestamp ?: SimpleDateFormat("yyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val format = java.time.format.DateTimeFormatter.ofPattern("yyMMdd_HHmmss_SSS", Locale.US)
+        val stamp = shot.baseTimestamp ?: shot.captured.format(format)
         val aebSuffix = shot.aebOffset?.let(MultiFrameController::suffixForOffset).orEmpty()
         val name = "FRMLN_${stamp}_${state.look.label}$aebSuffix"
         val dng = File(context.cacheDir, "$name.dng")
@@ -96,37 +96,27 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
             onProgress(0.08f)
             prepareNegative(shot, r, dng, raw, metadata)
             onProgress(if (manager == null) 0.65f else 0.22f)
-            sign(dng, state, metadata, shot.aebOffset)
-            context.publishPhoto(dng, "$name.dng", "image/x-adobe-dng")
             if (manager == null) {
+                sign(dng, state, metadata, shot.aebOffset)
+                context.publishPhoto(dng, "$name.dng", "image/x-adobe-dng")
                 onProgress(1f)
                 return "DNG saved"
             }
-            onProgress(0.28f)
-            return runCatching {
+            return try {
                 val params = parameters(c, r, state.look.ordinal, dimensions)
                 val area = requireNotNull(c.get(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE))
                 val region = crop(area.width(), area.height(), ratio.longSide, ratio.shortSide)
                 val active = region.copy(x = region.x + params[14].toInt(), y = region.y + params[15].toInt())
                 require(active.x + active.width <= width && active.y + active.height <= height)
-                val tier =
-                    withContext(gpu) {
-                        val packed = gradeSettings(params, r, state)
-                        manager.develop(raw, dimensions, active, packed, jpg) { bandFraction ->
-                            onProgress(0.28f + bandFraction * 0.56f)
-                        }
-                    }
-                android.util.Log.i("FRMLN", "developed tier=" + tier.name)
-                onProgress(0.90f)
-                metadata.write(jpg, state)
-                sign(jpg, state, metadata, shot.aebOffset)
-                context.publishPhoto(jpg, "$name.jpg", "image/jpeg")
+                enqueue(shot, metadata, dng, raw, active, gradeSettings(params, r, state))
                 onProgress(1f)
-                "${state.look.label} · DNG + JPG saved"
-            }.getOrElse {
-                android.util.Log.e("FRMLN", "Develop failed", it)
-                onProgress(1f)
-                "DNG saved · JPEG failed"
+                "RAW queued"
+            } catch (failure: Exception) {
+                android.util.Log.e("FRMLN", "Queue unavailable", failure)
+                if (!dng.exists()) throw failure
+                runCatching { sign(dng, state, metadata, shot.aebOffset) }
+                context.publishPhoto(dng, dng.name, "image/x-adobe-dng")
+                "DNG saved - JPEG failed"
             }
         } finally {
             dng.delete()
@@ -148,6 +138,61 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         return state.cube?.pack(config, state.mix) ?: config
     }
 
+    @Suppress("LongParameterList")
+    private fun enqueue(
+        shot: Shot,
+        metadata: CaptureMetadata,
+        dng: File,
+        raw: File,
+        area: Crop,
+        packed: FloatArray,
+    ) {
+        val name = dng.nameWithoutExtension
+        val store = DevelopQueueCoordinator.store(context)
+        val dir = File(store.root, name)
+        check(dir.mkdirs())
+        val state = shot.state
+
+        fun claim(ext: String) =
+            C2paManifestBuilder.buildJson(
+                C2paManifestBuilder.fromState(
+                    "$name.$ext",
+                    ext == "jpg",
+                    state,
+                    shot.aebOffset,
+                ).copy(exif = metadata.assertion()),
+            )
+        val job =
+            JSONObject().put("status", "PENDING").put("captureEpochMs", shot.captured.toInstant().toEpochMilli())
+                .put("tags", JSONObject(metadata.tags)).put("dngClaim", claim("dng")).put("jpgClaim", claim("jpg"))
+                .put("width", shot.dimensions.first).put("height", shot.dimensions.second)
+                .put("x", area.x).put("y", area.y).put("w", area.width).put("h", area.height)
+        state.gps?.let { g ->
+            val snapshot =
+                JSONObject().put(
+                    "lat",
+                    g.latitude,
+                ).put("lon", g.longitude).put("time", g.time).put("provider", g.provider ?: "gps")
+            if (g.hasAltitude())snapshot.put("alt", g.altitude)
+            g.extras?.let {
+                if (it.containsKey("magnetic"))snapshot.put("magnetic", it.getFloat("magnetic").toDouble())
+                if (it.containsKey("hdop"))snapshot.put("hdop", it.getDouble("hdop"))
+            }
+            job.put("gps", snapshot)
+        }
+        java.io.DataOutputStream(File(dir, "settings").outputStream().buffered()).use {
+                out ->
+            out.writeInt(packed.size)
+            packed.forEach { out.writeFloat(it) }
+        }
+        check(raw.renameTo(File(dir, "sensor")))
+        check(dng.renameTo(File(dir, dng.name)))
+        store.save(dir, job)
+        DevelopQueueCoordinator.refresh(context)
+        DevelopQueueCoordinator.start(context)
+    }
+
+    @Suppress("MagicNumber")
     private fun prepareNegative(
         shot: Shot,
         result: CaptureResult,
@@ -171,6 +216,14 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
                 android.util.Log.w("FRMLN", "Optional DNG metadata skipped", it)
             }
         } finally {
+            if (thumb != null) {
+                runCatching {
+                    val folder = File(context.cacheDir, "queue_thumbs").apply { mkdirs() }
+                    File(folder, dng.nameWithoutExtension + ".jpg").outputStream().use {
+                        thumb.fit(512).compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it)
+                    }
+                }
+            }
             thumb?.recycle()
         }
     }

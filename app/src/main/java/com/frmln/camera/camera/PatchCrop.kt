@@ -1,5 +1,6 @@
 package com.frmln.camera.camera
 import java.io.File
+
 // Commit the new root only once all nested directories are complete.
 @Suppress("MagicNumber")
 internal fun patchCrop(

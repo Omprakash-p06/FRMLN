@@ -114,7 +114,7 @@ internal object PhotoCredentials {
         return signWithJson(file, C2paManifestBuilder.buildJson(spec))
     }
 
-    private fun signWithJson(
+    internal fun signWithJson(
         file: File,
         manifestJson: String,
     ): C2paBadgeStatus {

@@ -52,12 +52,22 @@ import kotlin.math.roundToInt
 private class PreviewFeed(private val vm: CameraViewModel) : TextureView.SurfaceTextureListener {
     private var lastSampleNs = 0L
     var view: TextureView? = null
+    private var cropX = 1f
+    private var cropY = 1f
+    private var transformWidth = 0
+    private var transformHeight = 0
+
+    fun focus(
+        u: Float,
+        v: Float,
+    ) = vm.focus(uncropTap(u, cropX), uncropTap(v, cropY))
 
     override fun onSurfaceTextureAvailable(
         texture: SurfaceTexture,
         width: Int,
         height: Int,
     ) {
+        transformWidth = 0
         vm.attach(texture)
         applyCenterCrop(width, height)
     }
@@ -67,6 +77,7 @@ private class PreviewFeed(private val vm: CameraViewModel) : TextureView.Surface
         width: Int,
         height: Int,
     ) {
+        vm.previewDimensions()?.let { texture.setDefaultBufferSize(it.first, it.second) }
         applyCenterCrop(width, height)
     }
 
@@ -112,8 +123,15 @@ private class PreviewFeed(private val vm: CameraViewModel) : TextureView.Surface
 
         val scaleX = if (viewAspect > bufferAspect) 1f else bufferAspect / viewAspect
         val scaleY = if (viewAspect > bufferAspect) viewAspect / bufferAspect else 1f
-        val matrix = Matrix().apply { setScale(scaleX, scaleY, viewWidth * 0.5f, viewHeight * 0.5f) }
-        tv.setTransform(matrix)
+        val sameSize = transformWidth == viewWidth && transformHeight == viewHeight
+        if (!sameSize || cropX != scaleX || cropY != scaleY) {
+            transformWidth = viewWidth
+            transformHeight = viewHeight
+            cropX = scaleX
+            cropY = scaleY
+            val matrix = Matrix().apply { setScale(scaleX, scaleY, viewWidth * 0.5f, viewHeight * 0.5f) }
+            tv.setTransform(matrix)
+        }
     }
 
     private companion object {
@@ -242,7 +260,7 @@ private fun LiveFinderViewport(
                 .pointerInput(vm) {
                     detectTapGestures { pos ->
                         onFocusTap(pos)
-                        vm.focus(pos.x / size.width, pos.y / size.height)
+                        feed.focus(pos.x / size.width, pos.y / size.height)
                     }
                 },
     ) {

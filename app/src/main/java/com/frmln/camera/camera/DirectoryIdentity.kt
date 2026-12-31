@@ -4,7 +4,6 @@ package com.frmln.camera.camera
 
 import android.location.Location
 import java.io.RandomAccessFile
-import kotlin.math.roundToInt
 import androidx.exifinterface.media.ExifInterface as Exif
 
 internal fun Directory.identity(
