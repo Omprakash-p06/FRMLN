@@ -5,7 +5,6 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -95,19 +94,12 @@ fun VernierCell(
                     }
                 }
             }
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 5.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.Center,
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(label.uppercase(), style = FrmlnTextStyles.MicroLabel, color = accent)
-            VernierScale(
-                value / step + fraction,
-                ticks,
-                accent,
-                Modifier.weight(1f).height(14.dp).padding(start = 8.dp),
-            )
-        }
+        Text(label.uppercase(), style = FrmlnTextStyles.MicroLabel, color = accent, maxLines = 1)
+        VernierScale(value / step + fraction, ticks, accent, Modifier.fillMaxWidth().height(12.dp))
         val format =
             if (step < 1f) {
                 "%+.1f"
@@ -118,7 +110,7 @@ fun VernierCell(
             }
         Text(
             if (value == 0f) "0" else String.format(Locale.US, format, value),
-            style = FrmlnTextStyles.HeroValue.copy(fontSize = 23.sp),
+            style = FrmlnTextStyles.HeroValue.copy(fontSize = 19.sp),
             color = FrmlnColors.TextPrimary,
         )
     }

@@ -5,25 +5,14 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.MediaStore.Images.Media
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.frmln.camera.ui.theme.DeckKey
-import com.frmln.camera.ui.theme.FrmlnColors
-import com.frmln.camera.ui.theme.FrmlnTextStyles
-import com.frmln.camera.ui.theme.instrumentCell
+import com.frmln.camera.ui.theme.GridRow
 import java.io.File
 import java.security.MessageDigest
 import androidx.exifinterface.media.ExifInterface as Exif
@@ -33,63 +22,45 @@ fun Studio(
     b: BrandingConfig,
     update: (BrandingConfig) -> Unit,
 ) {
-    val accent = MaterialTheme.colorScheme.primary
-
-    @Composable fun options(
-        labels: List<String>,
-        selected: Int,
-        change: (Int) -> Unit,
-    ) {
-        Row(Modifier.fillMaxWidth()) {
-            labels.forEachIndexed { index, label ->
-                DeckKey(label, Modifier.weight(1f), index == selected) { change(index) }
-            }
+    var writing by remember { mutableStateOf(false) }
+    GridRow {
+        BrandingTemplate.entries.forEachIndexed { index, template ->
+            val label = listOf("Spec light", "Spec dark", "Film sheet", "Overlay")[index]
+            DeckKey(label, active = b.template == template) { update(b.copy(template = template)) }
         }
     }
-    options(listOf("Spec Light", "Spec Dark", "Film Sheet", "Overlay"), b.template.ordinal) {
-        update(b.copy(template = BrandingTemplate.entries[it]))
+    GridRow {
+        DeckKey("Mono pro", active = b.fontStyle == WatermarkFontStyle.MONO_PRO) {
+            update(b.copy(fontStyle = WatermarkFontStyle.MONO_PRO))
+        }
+        DeckKey("Dot tech", active = b.fontStyle == WatermarkFontStyle.DOT_TECH) {
+            update(b.copy(fontStyle = WatermarkFontStyle.DOT_TECH))
+        }
+        DeckKey("Accent dot", active = b.showAccentDot) { update(b.copy(showAccentDot = !b.showAccentDot)) }
+        DeckKey("Signature", active = writing || b.customSignature.isNotBlank()) { writing = !writing }
     }
-    options(listOf("Mono Pro", "Dot Tech"), b.fontStyle.ordinal) {
-        update(b.copy(fontStyle = WatermarkFontStyle.entries[it]))
+    GridRow {
+        DeckKey("Optics", active = b.showExif) { update(b.copy(showExif = !b.showExif)) }
+        DeckKey("Device", active = b.showDeviceModel) { update(b.copy(showDeviceModel = !b.showDeviceModel)) }
+        DeckKey("Date", active = b.showDateTime) { update(b.copy(showDateTime = !b.showDateTime)) }
+        DeckKey("Location", active = b.showLocation) { update(b.copy(showLocation = !b.showLocation)) }
     }
-    if (b.template == BrandingTemplate.MINIMAL_OVERLAY) {
-        options(
-            listOf("Light ink", "Dark ink"),
-            b.overlayInk.ordinal,
-        ) { update(b.copy(overlayInk = OverlayInk.entries[it])) }
+    GridRow {
+        val overlay = b.template == BrandingTemplate.MINIMAL_OVERLAY
+        DeckKey("Look", active = b.showLookBadge) { update(b.copy(showLookBadge = !b.showLookBadge)) }
+        DeckKey("Light ink", active = overlay && b.overlayInk == OverlayInk.LIGHT_INK, enabled = overlay) {
+            update(b.copy(overlayInk = OverlayInk.LIGHT_INK))
+        }
+        DeckKey("Dark ink", active = overlay && b.overlayInk == OverlayInk.DARK_INK, enabled = overlay) {
+            update(b.copy(overlayInk = OverlayInk.DARK_INK))
+        }
+        DeckKey("Fade", active = overlay && b.scrim, enabled = overlay) { update(b.copy(scrim = !b.scrim)) }
     }
-
-    @Composable fun toggle(
-        name: String,
-        value: Boolean,
-        set: (Boolean) -> Unit,
-    ) {
-        Row(
-            Modifier.fillMaxWidth().instrumentCell().clickable {
-                set(!value)
-            }.padding(horizontal = 14.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(name.uppercase(), style = FrmlnTextStyles.MicroLabel, color = FrmlnColors.TextPrimary)
-            Text(
-                if (value)"// YES" else "// NO",
-                style = FrmlnTextStyles.Telemetry,
-                color = if (value) accent else FrmlnColors.TextSecondary,
-            )
+    if (writing) {
+        com.frmln.camera.ui.theme.TextCell(b.customSignature, "Signature", 28) {
+            update(b.copy(customSignature = it))
         }
     }
-    toggle("Camera settings", b.showExif) { update(b.copy(showExif = it)) }
-    toggle("Device", b.showDeviceModel) { update(b.copy(showDeviceModel = it)) }
-    toggle("Look", b.showLookBadge) { update(b.copy(showLookBadge = it)) }
-    toggle("Date and time", b.showDateTime) { update(b.copy(showDateTime = it)) }
-    toggle("Location · GPS coordinates", b.showLocation) { update(b.copy(showLocation = it)) }
-    toggle("Orange dot", b.showAccentDot) { update(b.copy(showAccentDot = it)) }
-    if (b.template == BrandingTemplate.MINIMAL_OVERLAY)toggle("Contrast fade", b.scrim) { update(b.copy(scrim = it)) }
-    OutlinedTextField(b.customSignature, {
-        update(b.copy(customSignature = it.take(28)))
-    }, Modifier.fillMaxWidth().padding(12.dp), shape = androidx.compose.ui.graphics.RectangleShape, label = {
-        Text("Signature")
-    }, singleLine = true)
 }
 
 fun Context.digest(uri: Uri): String {

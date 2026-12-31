@@ -323,7 +323,21 @@ This section governs every camera, gallery, editor, frame, settings and future u
 | Space and motion | Keep the photograph in view. Drag its lower seam vertically to change the editor deck height. Snap with the shared spring. Long-press a tool, drag over another grid cell and release to swap. Persist a permutation, reject corrupt orders, and leave the layout untouched on cancellation. |
 | Navigation | Keep roll and settings on opposite sides of the viewfinder. Swipe left on the roll grid to return. Preserve pager gestures in detail. Replace the action row in place for save choices. Back unwinds that choice before leaving the editor. |
 
+### Spreadsheet rules (mandatory, enforced by tests)
+
+1. **One table.** Every control on every screen is a cell of one spreadsheet-like grid. Nothing floats between rows, and no cell spans a partial column.
+2. **Four columns.** Every control row has exactly four equal cells (`DECK_COLUMNS`). Use `GridRow`, which throws when a row has any other count. Cell widths differ by at most 1 px so seams line up in every row.
+3. **One height.** Every control row is `CellHeight` (60 dp). Rows never shrink or grow with their content. Text that does not fit is shortened, never wrapped into a taller cell.
+4. **Fixed slots.** A command (Reset, Undo, Save, Cancel) keeps one slot per row family. A disabled command stays in its slot and is dimmed, it never disappears or moves. Fill spare slots with disabled cells, not gaps.
+5. **No hand-sized controls.** Do not use `weight`, `width`, `size` or `height` on a cell inside `GridRow`. Do not use `Row` for controls. Use `GridRow`.
+6. **Space is allocated, not left over.** Control rows take their fixed height first. The photograph takes all remaining height. No screen may leave an unused band below the grid. Tall panels scroll within a capped area, never below an empty area.
+7. **Same primitives everywhere.** Gallery detail, frame studio and editor use `DeckKey`, `VernierCell`, `GridRow` and `instrumentCell`. Text entry is a grid cell. Dialogs are full-bleed grid screens, never floating cards.
+8. **Same rows for the same job.** Save choices are always `Cancel | format | Override | Save copy`. Gallery detail is always `Back | n / total | view mode | signature` above `Edit | Frame | Share | Delete`.
+
 ### UI change acceptance
+
+Every UI change must pass `GridRowTest` (four equal contiguous cells at every width, fixed `CellHeight`) and the `verifyInstrumentDeck` source rules (no stock text fields, buttons, switches or `Row`-based controls beside the grid). Add a case for each new row type. Compare screenshots of the camera, roll detail, frame studio and editor: seams must align and no row may have a different cell count or height.
+
 
 Run `./gradlew verifyInstrumentDeck ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug`. The deck check rejects stock sliders, rounded controls and decorative effects in UI source. Verify seams, readable values, different accents, tap, drag, cancel, reset, orientation, font scaling and Back on a running target. Record the views and any untested cases in the verification log. Source checks alone cannot establish visual or gesture behavior.
 

@@ -76,3 +76,5 @@ Treat SRS §§9.1–9.9 as normative. Use Double for the color solver and f32 fo
 ```bash
 ./gradlew ktlintCheck detekt lintDebug testDebugUnitTest assembleDebug --no-daemon
 ```
+
+- Spreadsheet rule: every control row is a four-cell GridRow of fixed CellHeight, commands keep fixed slots, the photograph takes all remaining height and no band is left unused. See docs/UI_SPEC.md Spreadsheet rules. GridRowTest and erifyInstrumentDeck must pass.

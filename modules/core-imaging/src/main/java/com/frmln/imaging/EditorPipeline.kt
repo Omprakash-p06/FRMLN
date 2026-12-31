@@ -128,6 +128,8 @@ class EditorPipeline(private val ctx: Context, private val session: ImagingSessi
         val sat = 1 + r["Saturation"] * .01f
         val balance = floatArrayOf(1 + r["Temperature"] * .003f, 1 - r["Tint"] * .003f, 1 - r["Temperature"] * .003f)
         val nr = r["Noise reduction"] * .01f
+        val chroma = r["Color NR"] * .01f
+        val vibrance = r["Vibrance"] * .01f
         val sharp = r["Sharpening"] * .01f
         val grain = r["Grain"] * .00055f
         val amount = r["Fusion"] * .01f
@@ -150,7 +152,8 @@ class EditorPipeline(private val ctx: Context, private val session: ImagingSessi
                 val i = (row * w + x) * 3
                 val l = y(i)
                 var detail = 0f
-                if (nr + sharp > 0) {
+                var residual = 0f
+                if (nr + sharp + chroma > 0) {
                     mean.fill(0f)
                     var total = 0f
                     for (dy in -1..1)for (dx in -1..1) {
@@ -160,13 +163,14 @@ class EditorPipeline(private val ctx: Context, private val session: ImagingSessi
                         total += weight
                     }
                     repeat(3) { mean[it] /= total }
-                    val residual = l - .2126f * mean[0] - .7152f * mean[1] - .0722f * mean[2]
+                    residual = l - .2126f * mean[0] - .7152f * mean[1] - .0722f * mean[2]
                     val edge = ((abs(residual) - .002f) / .025f).coerceIn(0f, 1f)
                     detail = residual * sharp * edge * (1f - nr)
                 }
                 val gain = ev * (1 + shadow * (1 - l * 4).coerceIn(0f, 1f) + highlight * l.coerceIn(0f, 1f))
                 repeat(3) { k ->
-                    val base = v[i + k] + nr * (mean[k] - v[i + k]) + detail
+                    val diff = mean[k] - v[i + k]
+                    val base = v[i + k] + nr * diff + chroma * (1 - nr) * (diff + residual) + detail
                     val matched =
                         DualSourceFusionEngine.match(
                             base,
@@ -180,7 +184,9 @@ class EditorPipeline(private val ctx: Context, private val session: ImagingSessi
                 }
                 val lum = .2126f * rgb[0] + .7152f * rgb[1] + .0722f * rgb[2]
                 val noise = (random.nextFloat() - .5f) * grain
-                repeat(3) { k -> rgb[k] = lum + (rgb[k] - lum) * sat }
+                val spread = maxOf(rgb[0], rgb[1], rgb[2]) - minOf(rgb[0], rgb[1], rgb[2])
+                val saturation = sat * (1 + vibrance * (1 - spread.coerceIn(0f, 1f)))
+                repeat(3) { k -> rgb[k] = lum + (rgb[k] - lum) * saturation }
                 val graded = grade?.gradeLinear(rgb[0], rgb[1], rgb[2])
                 repeat(3) { k ->
                     val value = rgb[k].coerceIn(0f, 1f)

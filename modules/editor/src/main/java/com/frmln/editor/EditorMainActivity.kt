@@ -9,27 +9,22 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +49,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.selected
@@ -61,12 +57,13 @@ import androidx.compose.ui.unit.dp
 import com.frmln.camera.ui.Cube
 import com.frmln.camera.ui.CubeLutParser
 import com.frmln.camera.ui.UiAccentTheme
+import com.frmln.camera.ui.theme.CellHeight
 import com.frmln.camera.ui.theme.DeckKey
 import com.frmln.camera.ui.theme.EXTRA_ACCENT
 import com.frmln.camera.ui.theme.FrmlnColors
-import com.frmln.camera.ui.theme.FrmlnMotion
 import com.frmln.camera.ui.theme.FrmlnTextStyles
 import com.frmln.camera.ui.theme.FrmlnTypography
+import com.frmln.camera.ui.theme.GridRow
 import com.frmln.camera.ui.theme.VernierCell
 import com.frmln.camera.ui.theme.instrumentCell
 import com.frmln.imaging.EditRecipe
@@ -141,9 +138,9 @@ private fun ToolMatrix(
     ) {
         val displayed = if (origin < 0) order else swapTools(order, origin, target)
         displayed.chunked(4).forEach { row ->
-            Row(Modifier.fillMaxWidth()) {
+            GridRow {
                 row.forEach { tool ->
-                    DeckKey(tool, Modifier.weight(1f), if (origin < 0) tool == selected else tool == order[origin]) {
+                    DeckKey(tool, active = if (origin < 0) tool == selected else tool == order[origin]) {
                         select(tool)
                     }
                 }
@@ -189,26 +186,26 @@ class EditorMainActivity : ComponentActivity() {
                         MaterialTheme.colorScheme.background,
                     ).statusBarsPadding().navigationBarsPadding(),
                 ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        DeckKey("Back", Modifier.weight(1f)) { finish() }
-                        DeckKey("FRMLN   /   EDITOR", Modifier.weight(2f), active = true) {
+                    var saving by remember(sources) { mutableStateOf(false) }
+                    GridRow {
+                        DeckKey("Back") { finish() }
+                        DeckKey("FRMLN", active = true) {
                             theme = UiAccentTheme.entries[(theme.ordinal + 1) % UiAccentTheme.entries.size]
                             deck.edit().putInt("accent", theme.colorArgb.toInt()).apply()
                         }
-                        DeckKey("Open", Modifier.weight(1f)) { picker.launch(arrayOf("image/*")) }
+                        DeckKey("Open") { picker.launch(arrayOf("image/*")) }
+                        if (sources.isEmpty()) {
+                            DeckKey("Stack RAW") { picker.launch(arrayOf("image/*")) }
+                        } else {
+                            DeckKey("Save", active = true) { saving = !saving }
+                        }
                     }
                     if (sources.isEmpty()) {
                         Box(Modifier.weight(1f).fillMaxWidth().instrumentCell(), contentAlignment = Alignment.Center) {
                             Text("FRMLN", style = FrmlnTextStyles.Wordmark, color = FrmlnColors.TextPrimary)
                         }
-                        Row(Modifier.fillMaxWidth()) {
-                            DeckKey("Open photos", Modifier.weight(1f), true) { picker.launch(arrayOf("image/*")) }
-                            DeckKey("Stack RAW burst", Modifier.weight(1f)) {
-                                picker.launch(arrayOf("image/x-adobe-dng", "image/dng", "image/*"))
-                            }
-                        }
                     } else {
-                        key(sources) { Workspace(sources, session) }
+                        key(sources) { Workspace(sources, session, saving) { saving = false } }
                     }
                 }
             }
@@ -270,6 +267,8 @@ private fun open(
 private fun ColumnScope.Workspace(
     uris: List<Uri>,
     session: ImagingSession,
+    saving: Boolean,
+    closeSave: () -> Unit,
 ) {
     val ctx = LocalContext.current
     var message by remember { mutableStateOf("Opening…") }
@@ -360,195 +359,206 @@ private fun ColumnScope.Workspace(
             busy = false
         }
     }
-    var deckWeight by remember { mutableStateOf(.46f) }
-    var resizing by remember { mutableStateOf(false) }
-    val settled by animateFloatAsState(
-        deckWeight,
-        spring(FrmlnMotion.FRAMELINE_SPRING_DAMPING, FrmlnMotion.FRAMELINE_SPRING_STIFFNESS),
-        label = "Deck height",
-    )
+    var expanded by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf("Light") }
+    val canReplace = remember(d.original) { ctx.editable(d.original) }
+    androidx.activity.compose.BackHandler(enabled = saving || expanded) {
+        if (saving) closeSave() else expanded = false
+    }
     Box(
-        Modifier.weight(1f).fillMaxWidth().instrumentCell().pointerInput(Unit) {
-            detectTapGestures(onPress = {
-                before = true
-                try {
-                    tryAwaitRelease()
-                } finally {
-                    before = false
+        Modifier.weight(1f).fillMaxWidth().instrumentCell()
+            .pointerInput(Unit) {
+                detectVerticalDragGestures { change, dy ->
+                    change.consume()
+                    if (kotlin.math.abs(dy) > 1.dp.toPx()) expanded = dy > 0
                 }
-            })
-        },
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { expanded = !expanded },
+                    onPress = {
+                        try {
+                            kotlinx.coroutines.withTimeoutOrNull(220L) { tryAwaitRelease() } ?: run {
+                                before = true
+                                tryAwaitRelease()
+                            }
+                        } finally {
+                            before = false
+                        }
+                    },
+                )
+            },
     ) {
         picture?.let {
             Image(
                 it.asImageBitmap(),
-                "Hold for original",
+                "Photo preview",
                 Modifier.fillMaxSize(),
-                contentScale = if (loupe)ContentScale.None else ContentScale.Fit,
+                contentScale = if (loupe) ContentScale.None else ContentScale.Fit,
+            )
+        }
+        if (busy || before || message.isNotBlank()) {
+            Text(
+                when {
+                    busy -> "Exporting..."
+                    before -> "ORIGINAL"
+                    else -> message
+                },
+                modifier = Modifier.align(Alignment.BottomStart).background(FrmlnColors.DeepBlack).padding(6.dp),
+                color = FrmlnColors.TextPrimary,
+                style = FrmlnTextStyles.MicroLabel,
             )
         }
     }
-    Row(
-        Modifier.fillMaxWidth().height(48.dp).instrumentCell().pointerInput(Unit) {
-            detectVerticalDragGestures(
-                onDragStart = { resizing = true },
-                onDragCancel = { resizing = false },
-                onDragEnd = {
-                    resizing = false
-                    deckWeight = listOf(.46f, .72f, 1.1f).minBy { kotlin.math.abs(it - deckWeight) }
-                },
-            ) { change, dy ->
-                change.consume()
-                deckWeight = (deckWeight - dy / 180.dp.toPx()).coerceIn(.36f, 1.35f)
+    if (saving) {
+        GridRow {
+            DeckKey("Cancel") { closeSave() }
+            DeckKey("JPG 98", enabled = false) {}
+            DeckKey("Override", enabled = canReplace && !busy) {
+                closeSave()
+                save(true)
             }
-        }.padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            if (busy) {
-                "Exporting…"
-            } else if (before) {
-                "ORIGINAL"
-            } else {
-                message.ifBlank { "Hold for original" }
-            },
-            color = FrmlnColors.TextSecondary,
-            modifier = Modifier.weight(1f),
-            style = FrmlnTextStyles.MicroLabel,
-        )
-        Text("\u2195  DECK", color = MaterialTheme.colorScheme.primary, style = FrmlnTextStyles.MicroLabel)
-    }
-    val canReplace = remember(d.original) { ctx.editable(d.original) }
-    var saving by remember { mutableStateOf(false) }
-    var tab by remember { mutableStateOf("Light") }
-    androidx.activity.compose.BackHandler(enabled = saving) { saving = false }
-    Row(Modifier.fillMaxWidth()) {
-        if (saving) {
-            DeckKey("Cancel", Modifier.weight(1f)) { saving = false }
-            if (canReplace) {
-                DeckKey("Override", Modifier.weight(1f)) {
-                    saving = false
-                    save(true)
-                }
-            }
-            DeckKey("Save a copy", Modifier.weight(1f), true) {
-                saving = false
+            DeckKey("Save copy", active = true, enabled = !busy && picture != null) {
+                closeSave()
                 save(false)
             }
-        } else {
-            DeckKey("Undo", Modifier.weight(1f)) { set(history.undo()) }
-            DeckKey("Redo", Modifier.weight(1f)) { set(history.redo()) }
-            DeckKey("Reset", Modifier.weight(1f)) { apply(d.initial) }
-            DeckKey(if (loupe) "Fit" else "1:1", Modifier.weight(1f), loupe) { loupe = !loupe }
-            DeckKey("Save", Modifier.weight(1f), true, !busy && picture != null) { saving = true }
         }
-    }
-    ToolMatrix(tab) { tab = it }
-    val scroll = key(tab) { rememberScrollState() }
-    Column(Modifier.fillMaxWidth().weight(if (resizing) deckWeight else settled).verticalScroll(scroll)) {
-        when (tab) {
-            "Source" -> {
-                val modes =
-                    if (d.initial.mode == SourceMode.DNG_JPG_FUSED) {
-                        SourceMode.entries.toList()
-                    } else {
-                        listOf(
-                            d.initial.mode,
-                        )
+    } else if (!expanded) {
+        GridRow {
+            DeckKey("Undo") { set(history.undo()) }
+            DeckKey("Redo") { set(history.redo()) }
+            DeckKey(if (loupe) "Fit" else "1:1", active = loupe) { loupe = !loupe }
+            DeckKey("Reset") { apply(d.initial) }
+        }
+        ToolMatrix(tab) { tab = it }
+        val scroll = key(tab) { rememberScrollState() }
+        val cap = (LocalConfiguration.current.screenHeightDp.dp * .30f).coerceAtLeast(CellHeight)
+        Column(Modifier.fillMaxWidth().heightIn(max = cap).verticalScroll(scroll)) {
+            @Composable
+            fun adjust(
+                name: String,
+                label: String = name,
+            ) {
+                val range =
+                    when (name) {
+                        "Exposure" -> -3f..3f
+                        "Straighten" -> -45f..45f
+                        "Crop" -> 0f..85f
+                        else -> if (tab in listOf("Light", "Color", "Crop")) -100f..100f else 0f..100f
                     }
-                Options(
-                    modes.map {
-                        it.name.replace('_', ' ')
-                    },
-                    recipe.mode.name.replace('_', ' '),
-                ) { apply(recipe.copy(mode = SourceMode.valueOf(it.replace(' ', '_')))) }
-            }
-            "Crop" -> {
-                Options(
-                    listOf("Free", "4:3", "7:6", "1:1", "3:2", "16:9", "2:1"),
-                    recipe.ratio,
-                ) { apply(recipe.copy(ratio = it)) }
-                DeckKey(
-                    "Rotate 90\u00b0",
-                    Modifier.fillMaxWidth(),
-                ) { apply(recipe.copy(turns = (recipe.turns + 1) % 4)) }
-            }
-            "Look" -> {
-                Options(
-                    listOf("None", "NEUT", "CHRM", "MONO") + if (cube != null)listOf("Imported") else emptyList(),
-                    recipe.look,
-                ) {
-                    apply(recipe.copy(look = it))
-                }
-                DeckKey("Import .cube", Modifier.fillMaxWidth()) { importer.launch(arrayOf("*/*")) }
-            }
-            "Upscale" ->
-                Options(listOf("1.0", "1.5", "2.0"), recipe.factor.toString()) {
-                    apply(recipe.copy(factor = it.toFloat()))
-                }
-            "Frame" -> {
-                Options(
-                    listOf("Off", "On"),
-                    if (recipe.branded)"On" else "Off",
-                ) { apply(recipe.copy(branded = it == "On")) }
-                if (recipe.branded)Studio(recipe.branding) { apply(recipe.copy(branding = it)) }
-            }
-        }
-        val sliders =
-            when (tab) {
-                "Light" -> listOf("Exposure", "Contrast", "Highlights", "Shadows")
-                "Color" -> listOf("Temperature", "Tint", "Saturation")
-                "Detail" -> listOf("Sharpening", "Noise reduction", "Grain")
-                "Source" -> if (recipe.mode == SourceMode.DNG_JPG_FUSED)listOf("Fusion") else emptyList()
-                "Crop" -> listOf("Straighten", "Crop", "Pan X", "Pan Y")
-                "Look" -> listOf("Look intensity")
-                "Upscale" -> listOf("Upscale sharpness")
-                else -> emptyList()
-            }
-        sliders.chunked(2).forEach { row ->
-            Row(Modifier.fillMaxWidth()) {
-                row.forEach { name ->
-                    val range =
+                VernierCell(
+                    label = label,
+                    value = draft[name],
+                    range = range,
+                    step =
                         when (name) {
-                            "Exposure" -> -3f..3f
-                            "Straighten" -> -45f..45f
-                            "Crop" -> 0f..85f
-                            else -> if (tab in listOf("Light", "Color", "Crop")) -100f..100f else 0f..100f
+                            "Exposure" -> .1f
+                            "Straighten" -> .5f
+                            else -> 1f
+                        },
+                    default = d.initial[name],
+                    onPreview = { draft = draft.copy(values = draft.values + (name to it)) },
+                    onCommit = { apply(draft.copy(values = draft.values + (name to it))) },
+                )
+            }
+            when (tab) {
+                "Light" ->
+                    GridRow {
+                        adjust("Exposure", "EV")
+                        adjust("Contrast")
+                        adjust("Highlights", "High")
+                        adjust("Shadows", "Low")
+                    }
+                "Color" ->
+                    GridRow {
+                        adjust("Temperature", "Temp")
+                        adjust("Tint")
+                        adjust("Saturation", "Sat")
+                        adjust("Vibrance")
+                    }
+                "Detail" ->
+                    GridRow {
+                        adjust("Sharpening", "Sharp")
+                        adjust("Noise reduction", "Denoise")
+                        adjust("Color NR")
+                        adjust("Grain")
+                    }
+                "Source" ->
+                    GridRow {
+                        val paired = d.initial.mode == SourceMode.DNG_JPG_FUSED
+                        SourceMode.entries.forEach { mode ->
+                            val label =
+                                when (mode) {
+                                    SourceMode.DNG_JPG_FUSED -> "Fused"
+                                    SourceMode.DNG_PURE -> "RAW"
+                                    SourceMode.JPG_ONLY -> "JPG"
+                                }
+                            DeckKey(label, active = recipe.mode == mode, enabled = paired || mode == d.initial.mode) {
+                                apply(recipe.copy(mode = mode))
+                            }
                         }
-                    VernierCell(
-                        label = name,
-                        value = draft[name],
-                        range = range,
-                        step =
-                            when (name) {
-                                "Exposure" -> .1f
-                                "Straighten" -> .5f
-                                else -> 1f
-                            },
-                        default = d.initial[name],
-                        onPreview = { draft = draft.copy(values = draft.values + (name to it)) },
-                        onCommit = { apply(draft.copy(values = draft.values + (name to it))) },
-                        modifier = Modifier.weight(1f),
-                    )
+                        if (recipe.mode == SourceMode.DNG_JPG_FUSED) {
+                            adjust("Fusion")
+                        } else {
+                            DeckKey("Fusion", enabled = false) {}
+                        }
+                    }
+                "Crop" -> {
+                    listOf("Free", "4:3", "7:6", "1:1", "3:2", "16:9", "2:1", "Rotate").chunked(4).forEach { row ->
+                        GridRow {
+                            row.forEach { ratio ->
+                                DeckKey(ratio, active = recipe.ratio == ratio) {
+                                    if (ratio == "Rotate") {
+                                        apply(recipe.copy(turns = (recipe.turns + 1) % 4))
+                                    } else {
+                                        apply(recipe.copy(ratio = ratio))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    GridRow {
+                        adjust("Straighten", "Angle")
+                        adjust("Crop")
+                        adjust("Pan X")
+                        adjust("Pan Y")
+                    }
+                }
+                "Look" -> {
+                    GridRow {
+                        listOf("None", "NEUT", "CHRM", "MONO").forEach { look ->
+                            DeckKey(look, active = recipe.look == look) { apply(recipe.copy(look = look)) }
+                        }
+                    }
+                    GridRow {
+                        DeckKey("Import") { importer.launch(arrayOf("*/*")) }
+                        DeckKey("Custom", active = recipe.look == "Imported", enabled = cube != null) {
+                            apply(recipe.copy(look = "Imported"))
+                        }
+                        DeckKey("Clear LUT", enabled = cube != null) {
+                            cube = null
+                            if (recipe.look == "Imported") apply(recipe.copy(look = "None"))
+                        }
+                        adjust("Look intensity", "Mix")
+                    }
+                }
+                "Upscale" ->
+                    GridRow {
+                        listOf(1f, 1.5f, 2f).forEach { scale ->
+                            DeckKey("${scale}x", active = recipe.factor == scale) { apply(recipe.copy(factor = scale)) }
+                        }
+                        adjust("Upscale sharpness", "Sharp")
+                    }
+                "Frame" -> {
+                    GridRow {
+                        DeckKey("Off", active = !recipe.branded) { apply(recipe.copy(branded = false)) }
+                        DeckKey("On", active = recipe.branded) { apply(recipe.copy(branded = true)) }
+                        DeckKey("Reset mat") { apply(recipe.copy(branding = d.initial.branding)) }
+                        DeckKey("Preview") { expanded = true }
+                    }
+                    if (recipe.branded) Studio(recipe.branding) { apply(recipe.copy(branding = it)) }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun Options(
-    items: List<String>,
-    active: String,
-    select: (String) -> Unit,
-) {
-    val compact = items.size <= 4
-    val layout = if (compact) Modifier.fillMaxWidth() else Modifier.horizontalScroll(rememberScrollState())
-    Row(layout) {
-        items.forEach { item ->
-            val cell = if (compact) Modifier.weight(1f) else Modifier.widthIn(min = 64.dp)
-            DeckKey(item, cell, active == item) { select(item) }
         }
     }
 }

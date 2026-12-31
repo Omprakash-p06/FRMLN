@@ -21,10 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -484,29 +481,17 @@ private fun DeviceNameEditDialog(
     onDismiss: () -> Unit,
 ) {
     var draft by remember(initial) { mutableStateOf(initial) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = FrmlnColors.ModuleSurface,
-        title = { Text("Device Name", color = FrmlnColors.TextPrimary) },
-        text = {
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it.take(48) },
-                singleLine = true,
-                placeholder = { Text("Camera or device name", color = FrmlnColors.TextMuted) },
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(draft) }) {
-                Text("Save", color = accent)
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        androidx.compose.foundation.layout.Column(Modifier.background(FrmlnColors.DeepBlack)) {
+            com.frmln.camera.ui.theme.TextCell(draft, "Camera or device name", 48) { draft = it }
+            com.frmln.camera.ui.theme.GridRow {
+                com.frmln.camera.ui.theme.DeckKey("Cancel", accent = accent) { onDismiss() }
+                com.frmln.camera.ui.theme.EmptyCell()
+                com.frmln.camera.ui.theme.EmptyCell()
+                com.frmln.camera.ui.theme.DeckKey("Save", active = true, accent = accent) { onSave(draft) }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = FrmlnColors.TextSecondary)
-            }
-        },
-    )
+        }
+    }
 }
 
 @Composable

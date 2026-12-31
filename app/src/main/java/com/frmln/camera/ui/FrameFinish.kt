@@ -7,13 +7,14 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -24,6 +25,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -32,8 +34,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.frmln.camera.gpu.DevelopmentOrchestrator
+import com.frmln.camera.ui.theme.DeckKey
 import com.frmln.camera.ui.theme.FrmlnColors
 import com.frmln.camera.ui.theme.FrmlnTextStyles
+import com.frmln.camera.ui.theme.GridRow
+import com.frmln.camera.ui.theme.instrumentCell
 import com.frmln.imaging.BrandingConfig
 import com.frmln.imaging.BrandingRenderer
 import com.frmln.imaging.Caption
@@ -110,26 +115,32 @@ internal fun FrameStudio(
         MaterialTheme(colorScheme = darkColorScheme(primary = accent)) {
             Column(
                 Modifier.fillMaxWidth().fillMaxHeight().background(FrmlnColors.DeepBlack)
-                    .navigationBarsPadding().padding(12.dp),
+                    .statusBarsPadding().navigationBarsPadding(),
             ) {
-                Text(
-                    "FRMLN   //   FRAME",
-                    color = accent,
-                    style = FrmlnTextStyles.PillLabel,
-                    modifier = Modifier.padding(12.dp),
-                )
-                preview?.let { Image(it.asImageBitmap(), "Frame preview", Modifier.fillMaxWidth().weight(1f)) }
-                if (status.isNotBlank())Text(status, color = accent)
-                if (style.showLocation && original?.second?.location.isNullOrEmpty()) {
+                val note =
+                    when {
+                        status.isNotBlank() -> status
+                        style.showLocation && original?.second?.location.isNullOrEmpty() -> "No GPS coordinates"
+                        else -> ""
+                    }
+                Box(Modifier.weight(1f).fillMaxWidth().instrumentCell(), contentAlignment = Alignment.Center) {
+                    preview?.let { Image(it.asImageBitmap(), "Frame preview", Modifier.fillMaxSize()) }
                     Text(
-                        "No GPS coordinates available",
+                        "FRMLN // FRAME" + if (note.isEmpty()) "" else " // $note",
                         color = accent,
+                        style = FrmlnTextStyles.MicroLabel,
+                        modifier = Modifier.align(Alignment.TopStart).background(FrmlnColors.DeepBlack).padding(6.dp),
                     )
                 }
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) { Studio(style) { style = it } }
-                if (context.editable(uri))Choice("OVERRIDE") { save(true) }
-                Choice(if (busy)"SAVING..." else "SAVE A COPY", trailing = "JPG") { save(false) }
-                Choice("CANCEL") { if (!busy)close() }
+                Studio(style) { style = it }
+                GridRow {
+                    DeckKey("Cancel", accent = accent) { if (!busy) close() }
+                    DeckKey("JPG", enabled = false) {}
+                    DeckKey("Override", enabled = !busy && context.editable(uri), accent = accent) { save(true) }
+                    DeckKey(if (busy) "Saving" else "Save copy", active = true, enabled = !busy, accent = accent) {
+                        save(false)
+                    }
+                }
             }
         }
     }

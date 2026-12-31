@@ -24,10 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -231,25 +228,21 @@ private fun PermissionGateContent(
             text = stringResource(R.string.permission_rationale),
             style = FrmlnTextStyles.PillLabel.copy(color = FrmlnColors.TextPrimary),
         )
-        Button(
-            onClick = if (permanentlyDenied) onOpenSettings else onRequestPermission,
-            colors =
-                ButtonDefaults.buttonColors(
-                    containerColor = FrmlnColors.AccentOrange,
-                    contentColor = FrmlnColors.TextPrimary,
+        com.frmln.camera.ui.theme.GridRow {
+            com.frmln.camera.ui.theme.DeckKey(
+                stringResource(
+                    if (permanentlyDenied) R.string.permission_open_settings else R.string.permission_grant,
                 ),
-            shape = RectangleShape,
-        ) {
-            Text(
-                text =
-                    stringResource(
-                        if (permanentlyDenied) R.string.permission_open_settings else R.string.permission_grant,
-                    ),
-                style = FrmlnTextStyles.PillLabel,
+                active = true,
+                accent = FrmlnColors.AccentOrange,
+                onClick = if (permanentlyDenied) onOpenSettings else onRequestPermission,
             )
-        }
-        TextButton(onClick = onDismissPermission) {
-            Text(text = stringResource(R.string.permission_not_now), style = FrmlnTextStyles.MicroLabel)
+            com.frmln.camera.ui.theme.DeckKey(
+                stringResource(R.string.permission_not_now),
+                onClick = onDismissPermission,
+            )
+            com.frmln.camera.ui.theme.EmptyCell()
+            com.frmln.camera.ui.theme.EmptyCell()
         }
     }
 }

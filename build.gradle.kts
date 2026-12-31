@@ -18,7 +18,8 @@ val verifyInstrumentDeck by tasks.registering {
         )
     inputs.files(surfaces)
     doLast {
-        val controls = "RoundedCornerShape|Slider|RangeSlider|ElevatedCard|ElevatedButton|shadow|blur"
+        val controls = "RoundedCornerShape|Slider|RangeSlider|ElevatedCard|ElevatedButton|shadow|blur|" +
+            "OutlinedTextField|TextField|Button|OutlinedButton|TextButton|Switch|Checkbox|Card|FilterChip|AssistChip"
         val effects = "linearGradient|verticalGradient|horizontalGradient"
         val disallowed = Regex("""\b($controls|$effects)\s*\(""")
         val violations =

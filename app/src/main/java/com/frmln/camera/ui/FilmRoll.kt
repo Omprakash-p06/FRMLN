@@ -76,6 +76,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,6 +95,7 @@ import com.frmln.camera.ui.theme.EXTRA_ACCENT
 import com.frmln.camera.ui.theme.FrmlnColors
 import com.frmln.camera.ui.theme.FrmlnDimens
 import com.frmln.camera.ui.theme.FrmlnTextStyles
+import com.frmln.camera.ui.theme.GridRow
 import com.frmln.camera.ui.theme.SansFamily
 import com.frmln.camera.ui.theme.TABULAR_NUMERALS
 import com.frmln.camera.ui.theme.instrumentCell
@@ -687,30 +689,26 @@ private fun DetailTopBar(
             sigStatus == "CHECKING" -> FrmlnColors.TextSecondary
             else -> FrmlnColors.AccentAmber
         }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    GridRow {
         Box(
-            Modifier.size(FrmlnDimens.MinTouchTarget).instrumentCell()
-                .clickable(onClick = onBack).semantics { contentDescription = "Back to roll" },
+            Modifier.instrumentCell().clickable(onClick = onBack).semantics { contentDescription = "Back to roll" },
             contentAlignment = Alignment.Center,
         ) {
             ChevronIcon(pointingRight = false, color = FrmlnColors.TextPrimary, modifier = Modifier.size(20.dp))
         }
-        Box(
-            Modifier.weight(1f).height(FrmlnDimens.MinTouchTarget).instrumentCell(),
-            contentAlignment = Alignment.Center,
-        ) {
+        Box(Modifier.instrumentCell(), contentAlignment = Alignment.Center) {
             Text("$index / $total", style = FrmlnTextStyles.Telemetry, color = FrmlnColors.TextSecondary)
         }
-        if (hasBoth) {
-            RollViewMode.entries.forEach { mode ->
-                DeckKey(mode.name, Modifier.weight(1f), mode == viewMode, accent = accent) { onSelectMode(mode) }
-            }
+        DeckKey(viewMode.name, active = hasBoth, enabled = hasBoth, accent = accent) {
+            onSelectMode(RollViewMode.entries[(viewMode.ordinal + 1) % RollViewMode.entries.size])
         }
-        Box(
-            Modifier.weight(1.6f).height(FrmlnDimens.MinTouchTarget).instrumentCell(),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(sigStatus, style = FrmlnTextStyles.MicroLabel.copy(fontSize = 9.sp), color = sigColor)
+        Box(Modifier.instrumentCell(), contentAlignment = Alignment.Center) {
+            Text(
+                sigStatus,
+                style = FrmlnTextStyles.MicroLabel.copy(fontSize = 9.sp),
+                color = sigColor,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }
@@ -754,7 +752,6 @@ private fun RollAction(
 ) {
     Box(
         modifier
-            .height(FrmlnDimens.DeckRowHeight)
             .instrumentCell()
             .clickable(enabled = action != null) { action?.invoke() },
         contentAlignment = Alignment.Center,
@@ -796,11 +793,11 @@ private fun DetailBottomBar(
             )
         }
         HorizontalHairline()
-        Row(Modifier.fillMaxWidth()) {
-            RollAction("EDIT", accent, actions.edit, Modifier.weight(1f))
-            RollAction("FRAME", accent, actions.frame, Modifier.weight(1f))
-            RollAction("SHARE", FrmlnColors.TextPrimary, actions.share, Modifier.weight(1f))
-            RollAction("DELETE", FrmlnColors.TextSecondary, actions.delete, Modifier.weight(1f))
+        GridRow {
+            RollAction("EDIT", accent, actions.edit)
+            RollAction("FRAME", accent, actions.frame)
+            RollAction("SHARE", FrmlnColors.TextPrimary, actions.share)
+            RollAction("DELETE", FrmlnColors.TextSecondary, actions.delete)
         }
     }
 }
