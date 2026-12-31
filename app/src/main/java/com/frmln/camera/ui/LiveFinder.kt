@@ -302,7 +302,10 @@ private fun LiveFinderEffects(
         }
     }
     LaunchedEffect(notice) {
-        if (notice.endsWith("saved") || notice.startsWith("Switch MODE") || notice.startsWith("LENS ")) {
+        val transient =
+            notice.endsWith("saved") || notice.endsWith("queued") ||
+                notice.startsWith("Switch MODE") || notice.startsWith("LENS ")
+        if (transient) {
             delay(1400)
             vm.clearNotice()
         }

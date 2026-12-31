@@ -173,6 +173,15 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                         ?: android.os.Build.MODEL.uppercase(java.util.Locale.US),
             ),
         )
+
+    init {
+        viewModelScope.launch {
+            com.frmln.camera.queue.DevelopQueueCoordinator.published.collect {
+                _uiState.update { it.copy(notice = "JPG saved") }
+            }
+        }
+    }
+
     private var controller: CameraSessionController? = null
     private var activeTexture: SurfaceTexture? = null
     private val multiFrame =
@@ -190,6 +199,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { state ->
             val transient =
                 state.notice.endsWith("saved") ||
+                    state.notice.endsWith("queued") ||
                     state.notice.startsWith("Switch MODE") ||
                     state.notice.startsWith("LENS ")
             if (transient) state.copy(notice = "") else state

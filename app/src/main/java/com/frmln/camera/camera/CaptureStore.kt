@@ -110,7 +110,7 @@ internal class CaptureStore(private val context: Context) {
                 require(active.x + active.width <= width && active.y + active.height <= height)
                 enqueue(shot, metadata, dng, raw, active, gradeSettings(params, r, state))
                 onProgress(1f)
-                "RAW queued"
+                "RAW saved · JPG queued"
             } catch (failure: Exception) {
                 android.util.Log.e("FRMLN", "Queue unavailable", failure)
                 if (!dng.exists()) throw failure

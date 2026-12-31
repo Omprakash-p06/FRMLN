@@ -10,7 +10,9 @@ import androidx.core.content.ContextCompat
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
@@ -95,6 +97,8 @@ object DevelopQueueCoordinator {
 
     @Volatile var backgrounded = false
     val entries = MutableStateFlow<List<QueueEntry>>(emptyList())
+    private val _published = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val published = _published.asSharedFlow()
     val cadence = Cadence()
     private val mutex = Mutex()
 
@@ -175,6 +179,7 @@ object DevelopQueueCoordinator {
                     dir.deleteRecursively()
                     done++
                     android.util.Log.i("FRMLN", "Develop published " + id)
+                    _published.tryEmit(id)
                 } catch (
                     cancel: kotlinx.coroutines.CancellationException,
                 ) {
