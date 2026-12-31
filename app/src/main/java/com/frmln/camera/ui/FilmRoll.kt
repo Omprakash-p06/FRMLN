@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -59,7 +60,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
@@ -94,6 +94,7 @@ import com.frmln.camera.ui.theme.FrmlnTextStyles
 import com.frmln.camera.ui.theme.SansFamily
 import com.frmln.camera.ui.theme.TABULAR_NUMERALS
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -172,6 +173,15 @@ internal fun FilmRoll(
     }
 }
 
+private suspend fun Context.loadFrames(): List<Frame>? {
+    repeat(3) { attempt ->
+        val frames = withContext(Dispatchers.IO) { runCatching { frames() }.getOrNull() }
+        if (frames != null) return frames
+        if (attempt < 2) delay(150)
+    }
+    return null
+}
+
 @Composable
 private fun RollContent(
     closePanel: () -> Unit,
@@ -183,13 +193,15 @@ private fun RollContent(
     val context = LocalContext.current
     var revision by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf("") }
-    val photos by produceState(emptyList<Frame>(), revision, count) {
-        value =
-            runCatching { withContext(Dispatchers.IO) { context.frames() } }
-                .getOrElse {
-                    error = "Cannot read roll"
-                    emptyList()
-                }
+    val jobs by com.frmln.camera.queue.DevelopQueueCoordinator.entries.collectAsState()
+    val photos by produceState(emptyList<Frame>(), revision, count, jobs) {
+        val frames = context.loadFrames()
+        if (frames != null) {
+            error = ""
+            value = frames
+        } else if (value.isEmpty()) {
+            error = "Cannot read roll"
+        }
     }
     var selected by remember { mutableStateOf<Frame?>(null) }
     val close = { if (selected != null) selected = null else closePanel() }
@@ -206,6 +218,7 @@ private fun RollContent(
                 .navigationBarsPadding(),
     ) {
         if (selected == null) {
+            QueueStrip(jobs)
             RollGridHeader(count = photos.size, accent = accent, onClose = close)
             HorizontalHairline()
             if (error.isNotBlank()) {
@@ -219,8 +232,10 @@ private fun RollContent(
                 RollEmptyState(modifier = Modifier.weight(1f).fillMaxWidth())
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    contentPadding = PaddingValues(2.dp),
+                    columns = GridCells.Adaptive(106.dp),
+                    horizontalArrangement = Arrangement.spacedBy(FrmlnDimens.Gutter),
+                    verticalArrangement = Arrangement.spacedBy(FrmlnDimens.Gutter),
+                    contentPadding = PaddingValues(FrmlnDimens.ScreenHorizontalPadding),
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 ) {
                     items(photos, key = { it.stem }, contentType = { "roll_tile" }) { frame ->
@@ -471,6 +486,7 @@ private fun RollDetailView(
             actions =
                 DetailActions(
                     share = { showShare = true },
+                    edit = { launchEditor(context, frame) },
                     frame = frameAction(viewMode, combine.result) { framing = true },
                     delete = { showDelete = true },
                 ),
@@ -750,7 +766,12 @@ private fun SourcePillSegment(
     )
 }
 
-private data class DetailActions(val share: () -> Unit, val frame: (() -> Unit)?, val delete: () -> Unit)
+private data class DetailActions(
+    val edit: () -> Unit,
+    val share: () -> Unit,
+    val frame: (() -> Unit)?,
+    val delete: () -> Unit,
+)
 
 private fun frameAction(
     mode: RollViewMode,
@@ -773,6 +794,27 @@ private fun FrameSource(
             RollViewMode.MERGE -> result?.uri
         }
     source?.let { FrameStudio(it, mode == RollViewMode.RAW, LocalDevelopment.current, accent, close) }
+}
+
+@Composable
+private fun RollAction(
+    title: String,
+    tint: Color,
+    action: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(FrmlnDimens.ModuleCornerRadius)
+    Box(
+        modifier
+            .height(FrmlnDimens.MinTouchTarget)
+            .clip(shape)
+            .background(FrmlnColors.ModuleSurface)
+            .border(FrmlnDimens.BevelStroke, FrmlnColors.ModuleBevel, shape)
+            .clickable(enabled = action != null) { action?.invoke() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(title, style = FrmlnTextStyles.PillLabel, color = if (action == null) FrmlnColors.TextMuted else tint)
+    }
 }
 
 @Composable
@@ -807,48 +849,14 @@ private fun DetailBottomBar(
                 modifier = Modifier.padding(start = 10.dp),
             )
         }
-        HorizontalHairline()
-        Row(modifier = Modifier.fillMaxWidth().height(50.dp)) {
-            Box(
-                Modifier.weight(
-                    1f,
-                ).fillMaxSize().clickable(enabled = actions.frame != null) { actions.frame?.invoke() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    "FRAME",
-                    style = FrmlnTextStyles.PillLabel,
-                    color = if (actions.frame == null) FrmlnColors.TextMuted else accent,
-                )
-            }
-            VerticalHairline()
-            Box(
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .clickable(onClick = actions.share),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "SHARE",
-                    style = FrmlnTextStyles.PillLabel.copy(color = accent, letterSpacing = 1.4.sp),
-                )
-            }
-            VerticalHairline()
-            Box(
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .clickable(onClick = actions.delete),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "DELETE",
-                    style = FrmlnTextStyles.PillLabel.copy(color = FrmlnColors.TextSecondary, letterSpacing = 1.4.sp),
-                )
-            }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(FrmlnDimens.ScreenHorizontalPadding),
+            horizontalArrangement = Arrangement.spacedBy(FrmlnDimens.Gutter),
+        ) {
+            RollAction("EDIT", accent, actions.edit, Modifier.weight(1f))
+            RollAction("FRAME", accent, actions.frame, Modifier.weight(1f))
+            RollAction("SHARE", FrmlnColors.TextPrimary, actions.share, Modifier.weight(1f))
+            RollAction("DELETE", FrmlnColors.TextSecondary, actions.delete, Modifier.weight(1f))
         }
     }
 }
@@ -1153,13 +1161,13 @@ private fun RollTile(
     accent: Color,
     open: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(2.dp)
+    val shape = RoundedCornerShape(FrmlnDimens.ModuleCornerRadius)
     val look = frame.stem.substringAfterLast('_').takeIf { it in LOOK_NAMES }.orEmpty()
-    Box(
+    Column(
         modifier =
             Modifier
-                .padding(1.5.dp)
                 .aspectRatio(0.82f)
+                .border(FrmlnDimens.BevelStroke, FrmlnColors.ModuleBevel, shape)
                 .clip(shape)
                 .background(FrmlnColors.ModuleSurface)
                 .clickable(onClick = open),
@@ -1168,18 +1176,12 @@ private fun RollTile(
             uri = frame.primaryUri,
             raw = frame.jpg == null,
             edge = GRID_THUMB_EDGE,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxWidth().weight(1f),
         )
         Row(
             modifier =
                 Modifier
-                    .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, FrmlnColors.DeepBlack.copy(alpha = 0.82f)),
-                        ),
-                    )
                     .padding(horizontal = 6.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1225,4 +1227,74 @@ private fun previewImage(
         }
     }
     return image to failed
+}
+
+internal fun editorIntent(
+    primary: Uri,
+    files: List<Uri>,
+): android.content.Intent =
+    android.content.Intent("com.frmln.editor.action.EDIT_PHOTO").apply {
+        setClassName("com.frmln.editor", "com.frmln.editor.EditorMainActivity")
+        data = primary
+        clipData =
+            android.content.ClipData.newRawUri("Source", primary).apply {
+                files.filter { it != primary }.forEach { addItem(android.content.ClipData.Item(it)) }
+            }
+        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
+private fun launchEditor(
+    context: Context,
+    frame: Frame,
+) {
+    val intent = editorIntent(frame.primaryUri, frame.files)
+    try {
+        context.startActivity(intent)
+    } catch (_: android.content.ActivityNotFoundException) {
+        android.app.AlertDialog.Builder(context, android.R.style.Theme_Material_Dialog_Alert).setTitle("FRMLN Editor")
+            .setMessage("Install the editor to adjust this photograph.")
+            .setPositiveButton(
+                "Download FRMLN Editor",
+            ) { _, _ ->
+                context.startActivity(
+                    android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        Uri.parse("https://github.com/Omprakash-p06/frmln/releases"),
+                    ),
+                )
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+}
+
+@Composable
+private fun QueueStrip(jobs: List<com.frmln.camera.queue.QueueEntry>) {
+    val context = LocalContext.current
+    androidx.compose.foundation.lazy.LazyRow {
+        items(jobs.size, key = { jobs[it].dir.name }, contentType = { "develop" }) { i ->
+            val item = jobs[i]
+            val thumb by produceState<ImageBitmap?>(null, item.dir) {
+                value =
+                    withContext(Dispatchers.IO) {
+                        val path = java.io.File(context.cacheDir, "queue_thumbs/" + item.dir.name + ".jpg")
+                        android.graphics.BitmapFactory.decodeFile(path.path)?.asImageBitmap()
+                    }
+            }
+            Column(
+                Modifier.clickable(enabled = item.status != "DEVELOPING") {
+                    com.frmln.camera.queue.DevelopQueueCoordinator.promoteJob(context, item)
+                }.padding(8.dp),
+            ) {
+                thumb?.let { androidx.compose.foundation.Image(it, null, Modifier.height(68.dp)) }
+                Text(
+                    when (item.status) {
+                        "FAILED" -> "FAILED · RETRY"
+                        else -> item.status
+                    },
+                    color = FrmlnColors.AccentOrange,
+                    style = FrmlnTextStyles.MicroLabel,
+                )
+            }
+        }
+    }
 }
