@@ -7,7 +7,7 @@ import java.nio.ByteOrder
 import java.security.MessageDigest
 
 @Suppress("MagicNumber")
-internal object Directions {
+object Directions {
     private val cache = mutableMapOf<LookId, Cube>()
 
     @Synchronized

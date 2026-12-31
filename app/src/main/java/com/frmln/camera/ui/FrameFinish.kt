@@ -30,7 +30,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import com.frmln.camera.R
+import com.frmln.imaging.R
 import com.frmln.camera.camera.publishPhoto
 import com.frmln.camera.gpu.DevelopmentOrchestrator
 import com.frmln.camera.ui.theme.FrmlnColors

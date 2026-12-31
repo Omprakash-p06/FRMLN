@@ -100,7 +100,7 @@ class GpuSelfTest(
     }
 }
 
-internal suspend fun selectRenderer(probe: suspend (Boolean) -> GpuState): GpuState {
+suspend fun selectRenderer(probe: suspend (Boolean) -> GpuState): GpuState {
     val primary = probe(false)
     return if (primary is GpuState.Ready) primary else probe(true)
 }

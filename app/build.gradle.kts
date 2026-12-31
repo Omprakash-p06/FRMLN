@@ -132,6 +132,7 @@ detekt {
 }
 
 dependencies {
+    implementation(project(":modules:core-imaging"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

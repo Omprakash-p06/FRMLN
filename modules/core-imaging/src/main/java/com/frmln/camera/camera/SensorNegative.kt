@@ -10,7 +10,7 @@ import java.nio.ByteOrder
 import kotlin.math.pow
 
 /** Reads uncompressed, little-endian RAW16 strips written by the capture pipeline. */
-internal class SensorNegative(private val io: RandomAccessFile) {
+class SensorNegative(private val io: RandomAccessFile) {
     private val root = Directory(io, io.block(0, 8).also { require(it.int == 0x002a4949) }.int)
     private val raw = if (root.value(262) == 32803) root else Directory(io, requireNotNull(root.value(330)))
     val width = requireNotNull(raw.value(256))

@@ -4,7 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
-import com.frmln.camera.BuildConfig
+
 
 /** Android implementation of the GPU manager environment seam. */
 @Suppress("MagicNumber")
@@ -29,8 +29,8 @@ class AndroidGpuEnvironment(private val context: Context) : GpuEnvironment {
         GpuCapabilityProfiler.Identity(
             driverVersion = Build.HARDWARE + " " + System.getProperty("os.version").orEmpty(),
             osBuildFingerprint = Build.FINGERPRINT,
-            appVersionCode = BuildConfig.VERSION_CODE.toLong(),
-            gpuRuntimeVersion = BuildConfig.FRMLN_GPU_RUNTIME_VERSION,
+            appVersionCode = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode,
+            gpuRuntimeVersion = "androidx.webgpu:1.0.0-alpha06",
         )
 
     override fun shaderHash(): String = shaderHash

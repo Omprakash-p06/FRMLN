@@ -11,7 +11,7 @@ enum class NoiseReduction(private val strength: Float) {
     fun level(iso: Int): Float = if (iso <= 160) 0f else strength
 }
 
-internal fun noiseStrength(
+fun noiseStrength(
     level: Float,
     variance: Float,
     luminance: Float,

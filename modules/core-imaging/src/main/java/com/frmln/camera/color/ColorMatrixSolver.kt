@@ -4,8 +4,8 @@ package com.frmln.camera.color
 
 import kotlin.math.abs
 
-internal typealias Vector = DoubleArray
-internal typealias Matrix = Array<Vector>
+typealias Vector = DoubleArray
+typealias Matrix = Array<Vector>
 
 private fun diag(v: Vector) = Array(3) { i -> DoubleArray(3) { j -> if (i == j)v[i] else 0.0 } }
 
@@ -91,14 +91,14 @@ private fun project(s: Vector): Double {
     return (lo + hi) / 2
 }
 
-internal class Profile(
+class Profile(
     val kelvin: Double,
     val color: Matrix,
     val calibration: Matrix = identity,
     val forward: Matrix? = null,
 )
 
-internal fun solve(
+fun solve(
     w: Vector,
     first: Profile,
     second: Profile,

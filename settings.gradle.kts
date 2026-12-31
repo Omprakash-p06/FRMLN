@@ -16,4 +16,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "FRMLN"
-include(":app")
+include(":app", ":modules:core-imaging", ":modules:editor")

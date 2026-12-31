@@ -13,7 +13,7 @@ import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
-internal object ThumbnailCache {
+object ThumbnailCache {
     private const val CACHE_PREFIX = "thumbv4_"
     private const val DISK_CACHE_MAX_EDGE = 600
     private const val DISK_CACHE_BUDGET_BYTES = 96L * 1024L * 1024L

@@ -16,7 +16,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.RandomAccessFile
 
-internal class DevelopmentOrchestrator(
+class DevelopmentOrchestrator(
     private val context: Context,
     private val manager: GpuResourceManager,
     private val gpu: CoroutineDispatcher,

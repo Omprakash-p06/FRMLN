@@ -53,14 +53,7 @@ enum class UiAccentTheme(
     ROSE("Quartz Rose", 0xFFF49AC2L),
 }
 
-enum class LookId(val label: String) {
-    NEUT("NEUT"),
-    CHRM("CHRM"),
-    MONO("MONO"),
-    ;
 
-    fun next(): LookId = entries[(ordinal + 1) % entries.size]
-}
 
 /**
  * 6-step frameline crop ratio ladder (docs/UI_SPEC.md §5).

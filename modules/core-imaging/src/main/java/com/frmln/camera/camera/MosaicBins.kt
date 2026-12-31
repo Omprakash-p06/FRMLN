@@ -9,7 +9,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** Average each Bayer site independently. Only complete 2x2 cells participate. */
-internal class MosaicBins(private val width: Int, private val height: Int, edge: Int) {
+class MosaicBins(private val width: Int, private val height: Int, edge: Int) {
     val step = if (edge == 0) 1 else (maxOf(width, height) / edge).coerceIn(1, 16)
     val columns = width / (2 * step)
     val rows = height / (2 * step)
@@ -51,7 +51,7 @@ internal class MosaicBins(private val width: Int, private val height: Int, edge:
     }
 }
 
-internal fun neutralThumbnail(
+fun neutralThumbnail(
     raw: File,
     dimensions: Pair<Int, Int>,
     p: FloatArray,
@@ -129,13 +129,13 @@ private fun displayPixel(
     return (255 shl 24) or (red shl 16) or (green shl 8) or blue
 }
 
-internal fun Bitmap.fit(edge: Int): Bitmap {
+fun Bitmap.fit(edge: Int): Bitmap {
     val factor = edge.toFloat() / maxOf(width, height)
     return Bitmap.createScaledBitmap(this, (width * factor).roundToInt(), (height * factor).roundToInt(), true)
 }
 
 // Replace the small RGB preview only. The original RAW directory and its offsets stay intact.
-internal fun Directory.preview(
+fun Directory.preview(
     io: RandomAccessFile,
     bitmap: Bitmap,
 ) {
