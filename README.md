@@ -34,9 +34,15 @@ Modern smartphone cameras push every photograph through aggressive vendor ISP pi
 
 A single-screen, edge-to-edge **`5×4` uniform modular instrument matrix** anchored flush beneath the live viewfinder—no floating cards, no cluttered chrome, and zero accidental system-navigation captures.
 
-| Perfected `5×4` Modular HUD | Multi-Frame &amp; Assist `TOOLS` | Quick Settings &amp; Accent Themes |
+| `5×4` Modular HUD (`v1.0.0`) | Multi-Frame &amp; Assist `TOOLS` | Quick Settings &amp; GPU Renderer |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/v1.0.0-rc.1/01_hud_5x4_matrix.jpg" alt="FRMLN 5x4 Modular HUD" width="260" /> | <img src="docs/screenshots/v1.0.0-rc.1/02_tools_sheet.jpg" alt="FRMLN Tools Sheet" width="260" /> | <img src="docs/screenshots/v1.0.0-rc.1/03_settings_device_name.jpg" alt="FRMLN Quick Settings" width="260" /> |
+| <img src="docs/screenshots/v1.0.0/01_camera_hud.jpg" alt="FRMLN v1.0.0 5x4 Modular HUD" width="240" /> | <img src="docs/screenshots/v1.0.0-rc.1/02_tools_sheet.jpg" alt="FRMLN Tools Sheet" width="240" /> | <img src="docs/screenshots/v1.0.0-rc.12/settings.png" alt="FRMLN Quick Settings" width="240" /> |
+
+### Film Roll &amp; In-App RAW Editor (`v1.0.0`)
+
+| Film Roll Grid (`RAW+` / `JPG`) | C2PA-Signed Detail Inspector | In-App Editor (`2.0×` Upscale) |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/v1.0.0/02_film_roll.jpg" alt="FRMLN Film Roll Grid" width="240" /> | <img src="docs/screenshots/v1.0.0/03_detail_c2pa.jpg" alt="FRMLN C2PA Signed Detail" width="240" /> | <img src="docs/screenshots/v1.0.0/04_editor_upscale.jpg" alt="FRMLN In-App Editor 2.0x Upscale" width="240" /> |
 
 ---
 
@@ -92,7 +98,8 @@ frmln/
 │   ├── UI_UX_STANDARDS.md           # Normative 5×4 modular HUD & interaction standards
 │   ├── DEVICE_MATRIX.md             # Verified physical hardware profiles & fault coverage
 │   ├── TESTING_AND_PR_STANDARDS.md  # Automated testing pillars & PR governance
-│   └── VERIFICATION_LOG.md          # Measured build, GPU, merge & hardware test ledger
+│   ├── VERIFICATION_LOG.md          # Measured build, GPU, merge & hardware test ledger
+│   └── adr/                         # Architecture Decision Records (ADRs)
 ├── config/detekt/detekt.yml         # Static analysis configuration (maxIssues: 0)
 ├── gradle/libs.versions.toml        # Centralized dependency & plugin version catalog
 ├── modules/
@@ -142,11 +149,12 @@ All changes to `main` go through a Pull Request with green CI gates, Conventiona
 
 ---
 
-## Documentation
+## Release &amp; Documentation
+- **[Download FRMLN `v1.0.0`](https://github.com/Omprakash-p06/FRMLN/releases/tag/v1.0.0)** (Signed `app-release.apk` &amp; `app-release.aab`)
 - **[Software Requirements Specification](docs/SRS.md)**
 - **[Implementation Plan &amp; Post-1.0 Scope](docs/IMPLEMENTATION_PLAN.md)**
 - **[UI &amp; Brand Specification](docs/UI_SPEC.md)** · **[UI/UX Standards](docs/UI_UX_STANDARDS.md)**
-- **[Device Matrix](docs/DEVICE_MATRIX.md)** · **[Verification Log](docs/VERIFICATION_LOG.md)**
+- **[Device Matrix](docs/DEVICE_MATRIX.md)** · **[Verification Log](docs/VERIFICATION_LOG.md)** · **[Architecture Decision Records](docs/adr/README.md)**
 
 ---
 
