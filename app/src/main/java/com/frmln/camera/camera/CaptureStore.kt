@@ -9,7 +9,7 @@ import android.os.Build
 import android.provider.MediaStore
 import android.util.Size
 import androidx.exifinterface.media.ExifInterface
-import com.frmln.camera.gpu.BandedDevelopEngine
+import com.frmln.camera.gpu.GpuResourceManager
 import com.frmln.camera.ui.CameraUiState
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
@@ -103,7 +103,7 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
         val characteristics: CameraCharacteristics,
         val orientation: Int,
         val dimensions: Pair<Int, Int>,
-        val engine: BandedDevelopEngine?,
+        val manager: GpuResourceManager?,
         val baseTimestamp: String? = null,
         val aebOffset: Int? = null,
     )
@@ -142,7 +142,7 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
     ): String {
         val (state, c, orientation) = shot
         val dimensions = shot.dimensions
-        val engine = shot.engine
+        val manager = shot.manager
         val (width, height) = dimensions
         val ratio = state.ratio
         val stamp = shot.baseTimestamp ?: SimpleDateFormat("yyMMdd_HHmmss_SSS", Locale.US).format(Date())
@@ -157,10 +157,10 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
             runCatching { patchCrop(dng, ratio.longSide, ratio.shortSide) }.onFailure {
                 android.util.Log.w("FRMLN", "No crop hint at $original bytes", it)
             }
-            onProgress(if (engine == null) 0.65f else 0.22f)
+            onProgress(if (manager == null) 0.65f else 0.22f)
             sign(dng, state, shot.aebOffset)
             publish(dng, "$name.dng", "image/x-adobe-dng")
-            if (engine == null) {
+            if (manager == null) {
                 onProgress(1f)
                 return "DNG saved"
             }
@@ -171,14 +171,16 @@ internal class CaptureStore(private val context: Context, private val gpu: Corou
                 val region = crop(area.width(), area.height(), ratio.longSide, ratio.shortSide)
                 val active = region.copy(x = region.x + params[14].toInt(), y = region.y + params[15].toInt())
                 require(active.x + active.width <= width && active.y + active.height <= height)
-                withContext(gpu) {
-                    val built = com.frmln.camera.ui.Directions.load(context, state.look)
-                    val config = params + FloatArray(6) + built.data
-                    val packed = state.cube?.pack(config, state.mix) ?: config
-                    engine.render(raw, dimensions, active, packed, jpg) { bandFraction ->
-                        onProgress(0.28f + bandFraction * 0.56f)
+                val tier =
+                    withContext(gpu) {
+                        val built = com.frmln.camera.ui.Directions.load(context, state.look)
+                        val config = params + FloatArray(6) + built.data
+                        val packed = state.cube?.pack(config, state.mix) ?: config
+                        manager.develop(raw, dimensions, active, packed, jpg) { bandFraction ->
+                            onProgress(0.28f + bandFraction * 0.56f)
+                        }
                     }
-                }
+                android.util.Log.i("FRMLN", "developed tier=" + tier.name)
                 onProgress(0.90f)
                 metadata(jpg, r, orientation, state)
                 sign(jpg, state, shot.aebOffset)

@@ -58,14 +58,19 @@ android {
         applicationId = "com.frmln.camera"
         minSdk = 28 // Required by c2pa-android (API 28+) and androidx.webgpu (API 26+)
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.0.0-rc.4"
+        versionCode = 7
+        versionName = "1.0.0-rc.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
         buildConfigField("String", "FRMLN_C2PA_TSA_URL", "\"$c2paTsaUrl\"")
         buildConfigField("String", "FRMLN_ATTESTATION_BASE_URL", "\"$attestationBaseUrl\"")
+        buildConfigField(
+            "String",
+            "FRMLN_GPU_RUNTIME_VERSION",
+            "\"androidx.webgpu:${libs.versions.webgpu.get()}\"",
+        )
     }
 
     signingConfigs {
@@ -128,6 +133,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

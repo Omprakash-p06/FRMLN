@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import androidx.core.graphics.createBitmap
 import androidx.webgpu.BackendType
 import androidx.webgpu.BufferUsage
+import androidx.webgpu.DeviceLostCallback
 import androidx.webgpu.ErrorFilter
 import androidx.webgpu.FeatureLevel
 import androidx.webgpu.GPU
@@ -16,6 +17,7 @@ import androidx.webgpu.GPUCommandEncoder
 import androidx.webgpu.GPUComputePipelineDescriptor
 import androidx.webgpu.GPUComputeState
 import androidx.webgpu.GPUDevice
+import androidx.webgpu.GPUDeviceDescriptor
 import androidx.webgpu.GPUInstance
 import androidx.webgpu.GPURequestAdapterOptions
 import androidx.webgpu.GPURequestCallback
@@ -23,6 +25,7 @@ import androidx.webgpu.GPUShaderModuleDescriptor
 import androidx.webgpu.GPUShaderSourceWGSL
 import androidx.webgpu.MapMode
 import androidx.webgpu.PowerPreference
+import androidx.webgpu.UncapturedErrorCallback
 import com.frmln.camera.camera.Crop
 import java.io.File
 import java.io.RandomAccessFile
@@ -34,18 +37,93 @@ import java.util.concurrent.locks.LockSupport
 import kotlin.math.abs
 import kotlin.math.min
 
-@Suppress("MagicNumber")
-class BandedDevelopEngine(context: Context, val portable: Boolean = false) : AutoCloseable {
+@Suppress("MagicNumber", "TooManyFunctions", "TooGenericExceptionCaught")
+class BandedDevelopEngine(
+    context: Context,
+    override val portable: Boolean = false,
+    private val onDeviceLost: (String) -> Unit = {},
+) : RenderBackend {
     private val direct = Executor { it.run() }
     private val instance: GPUInstance
-    private val adapter: GPUAdapter
+    private val gpuAdapter: GPUAdapter
     private val device: GPUDevice
+
+    @Volatile
+    private var lost = false
+
+    override val deviceLost: Boolean
+        get() = lost
+
+    override val capabilities: GpuCapabilityProfiler.Capabilities
+    override val adapter: GpuCapabilityProfiler.AdapterIdentity
+
+    private var workspace: Bands? = null
 
     init {
         System.loadLibrary("webgpu_c_bundled")
         instance = GPU.createInstance()
-        adapter = requestCompatibleAdapter()
-        device = waitFor { adapter.requestDevice(direct, null, it) }
+        gpuAdapter = requestCompatibleAdapter()
+        capabilities =
+            runCatching {
+                val limits = gpuAdapter.getLimits()
+                GpuCapabilityProfiler.Capabilities(
+                    maxInvocationsPerWorkgroup = limits.maxComputeInvocationsPerWorkgroup,
+                    maxStorageBuffersPerShaderStage = limits.maxStorageBuffersPerShaderStage,
+                    maxWorkgroupStorageSize = limits.maxComputeWorkgroupStorageSize,
+                    maxBufferSize = limits.maxBufferSize,
+                    maxStorageBufferBindingSize = limits.maxStorageBufferBindingSize,
+                )
+            }.getOrElse {
+                android.util.Log.w("FRMLN", "Adapter limits unavailable; deferring to pixel verification", it)
+                GpuCapabilityProfiler.Capabilities(256, 7, 16_384)
+            }
+        adapter =
+            runCatching {
+                val info = gpuAdapter.getInfo()
+                GpuCapabilityProfiler.AdapterIdentity(
+                    vendor = info.vendor.orEmpty(),
+                    architecture = info.architecture.orEmpty(),
+                    device = info.device.orEmpty(),
+                    description = info.description.orEmpty(),
+                    vendorId = info.vendorID,
+                    deviceId = info.deviceID,
+                    backendType = info.backendType,
+                )
+            }.getOrElse {
+                android.util.Log.w("FRMLN", "Adapter identity unavailable", it)
+                GpuCapabilityProfiler.AdapterIdentity("", "", "", "")
+            }
+        device =
+            waitFor {
+                gpuAdapter.requestDevice(
+                    direct,
+                    GPUDeviceDescriptor.Builder(
+                        direct,
+                        direct,
+                        object : DeviceLostCallback {
+                            override fun onDeviceLost(
+                                device: GPUDevice,
+                                reason: Int,
+                                message: String,
+                            ) {
+                                lost = true
+                                android.util.Log.e("FRMLN", "WebGPU device lost reason=$reason $message")
+                                onDeviceLost(message.ifBlank { "device lost ($reason)" })
+                            }
+                        },
+                        object : UncapturedErrorCallback {
+                            override fun onUncapturedError(
+                                device: GPUDevice,
+                                type: Int,
+                                message: String,
+                            ) {
+                                android.util.Log.w("FRMLN", "WebGPU uncaptured error type=$type $message")
+                            }
+                        },
+                    ).build(),
+                    it,
+                )
+            }
     }
 
     private fun requestCompatibleAdapter(): GPUAdapter {
@@ -153,10 +231,21 @@ class BandedDevelopEngine(context: Context, val portable: Boolean = false) : Aut
 
     private fun bytes(n: Int) = ByteBuffer.allocateDirect(n).order(ByteOrder.LITTLE_ENDIAN)
 
-    private inner class Bands(val width: Int, val params: FloatArray) : AutoCloseable {
-        val bandRows = if (!portable && width in 2048..5000) 192 else 64
+    private inner class Bands(val width: Int, var params: FloatArray, val bandRows: Int) : AutoCloseable {
         val input = bytes(width * (bandRows + 20) * 2)
         private var uploaded = false
+
+        fun matches(
+            width: Int,
+            bandRows: Int,
+            paramCount: Int,
+        ): Boolean = this.width == width && this.bandRows == bandRows && constants.capacity() == paramCount * 4
+
+        fun bind(next: FloatArray) {
+            params = next
+            uploaded = false
+        }
+
         private val header = bytes(40 * 4)
         val constants = bytes(params.size * 4)
         val size = width * bandRows * 4
@@ -303,8 +392,9 @@ class BandedDevelopEngine(context: Context, val portable: Boolean = false) : Aut
         }
     }
 
-    fun verify() =
+    override fun verify() =
         checked {
+            check(!lost) { "Device lost" }
             val p = FloatArray(44)
             for (i in listOf(8, 9, 10, 11, 12, 13, 16, 17, 18, 22, 26, 28, 40, 41, 42, 43))p[i] = 1f
             p[8] = 1000f
@@ -312,7 +402,7 @@ class BandedDevelopEngine(context: Context, val portable: Boolean = false) : Aut
             p[35] = kotlin.math.log2(0.18f)
             p[37] = 2f
             p[38] = 16f
-            Bands(64, p).use { bands ->
+            Bands(64, p, 64).use { bands ->
                 repeat(4) { pattern ->
                     p[3] = pattern.toFloat()
                     val mosaic =
@@ -343,23 +433,114 @@ class BandedDevelopEngine(context: Context, val portable: Boolean = false) : Aut
                     }
                 }
             }
+            verifyStripBoundaries()
+            check(!lost) { "Device lost" }
         }
 
+    private fun loadSynthetic(
+        bands: Bands,
+        pattern: Int,
+        y: Int,
+        height: Int,
+    ) {
+        val shorts = bands.input.asShortBuffer()
+        shorts.clear()
+        for (r in 0 until bands.bandRows + 20) {
+            val rawRow = y + r - 10
+            val line = abs(rawRow)
+            val reflected = min(line, 2 * height - 2 - line)
+            for (x in 0 until bands.width) {
+                val site = (x and 1) + 2 * (rawRow and 1)
+                val value = if (x >= 32 && site == pattern) 350 else 180 + (reflected / 8) * 10
+                shorts.put(value.toShort())
+            }
+        }
+    }
+
+    private fun verifyStripBoundaries() {
+        val width = 64
+        val height = 64
+        val base = FloatArray(44)
+        for (i in listOf(8, 9, 10, 11, 12, 13, 16, 17, 18, 22, 26, 28, 40, 41, 42, 43))base[i] = 1f
+        base[8] = 1000f
+        base[37] = 2f
+        base[38] = height.toFloat()
+        val band = 32
+        val banded = IntArray(width * height)
+        run {
+            val p = base.copyOf()
+            Bands(width, p, band).use { bands ->
+                for (top in 0 until height step band) {
+                    loadSynthetic(bands, 0, top, height)
+                    bands.execute(top, band) { data ->
+                        data.order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(banded, top * width, band * width)
+                    }
+                }
+            }
+        }
+        val single = IntArray(width * height)
+        run {
+            val p = base.copyOf()
+            Bands(width, p, height).use { bands ->
+                loadSynthetic(bands, 0, 0, height)
+                bands.execute(0, height) { data ->
+                    data.order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(single)
+                }
+            }
+        }
+        for (i in single.indices) {
+            if (single[i] == banded[i]) continue
+            val mismatch =
+                abs((single[i] ushr 24 and 255) - (banded[i] ushr 24 and 255)) > 1 ||
+                    abs((single[i] ushr 16 and 255) - (banded[i] ushr 16 and 255)) > 1 ||
+                    abs((single[i] ushr 8 and 255) - (banded[i] ushr 8 and 255)) > 1 ||
+                    abs((single[i] and 255) - (banded[i] and 255)) > 1
+            check(!mismatch) { "Strip boundary mismatch at ${i % width},${i / width}" }
+        }
+    }
+
+    private fun defaultBandRows(width: Int): Int = if (!portable && width in 2048..5000) 192 else 64
+
+    private fun acquire(
+        width: Int,
+        params: FloatArray,
+        rows: Int,
+    ): Bands {
+        val existing = workspace
+        if (existing != null && existing.matches(width, rows, params.size)) {
+            existing.bind(params)
+            return existing
+        }
+        dropWorkspace()
+        return Bands(width, params, rows).also { workspace = it }
+    }
+
+    private fun dropWorkspace() {
+        val old = workspace ?: return
+        workspace = null
+        runCatching { old.close() }
+    }
+
+    override fun trim() = dropWorkspace()
+
     @Suppress("LongParameterList")
-    fun render(
+    override fun render(
         file: File,
         dimensions: Pair<Int, Int>,
         crop: Crop,
         params: FloatArray,
         target: File,
-        onBandProgress: (Float) -> Unit = {},
+        bandRows: Int,
+        onBandProgress: (Float) -> Unit,
     ) = checked {
         val (width, height) = dimensions
+        val rows = if (bandRows > 0) bandRows else defaultBandRows(width)
         val started = android.os.SystemClock.elapsedRealtime()
         val bitmap = createBitmap(crop.width, crop.height)
         try {
             RandomAccessFile(file, "r").use { io ->
-                Bands(width, params).use { bands ->
+                val bands = acquire(width, params, rows)
+                try {
                     val row = ByteArray(width * 2)
                     bands.anchors(io, row, height)
                     val colors = IntArray(crop.width * bands.bandRows)
@@ -377,6 +558,9 @@ class BandedDevelopEngine(context: Context, val portable: Boolean = false) : Aut
                         bitmap.setPixels(colors, 0, crop.width, 0, top, crop.width, count)
                         onBandProgress(((top + count).toFloat() / crop.height).coerceIn(0f, 1f))
                     }
+                } catch (error: Throwable) {
+                    dropWorkspace()
+                    throw error
                 }
             }
             val ready = android.os.SystemClock.elapsedRealtime()
@@ -386,15 +570,17 @@ class BandedDevelopEngine(context: Context, val portable: Boolean = false) : Aut
         } finally {
             bitmap.recycle()
         }
+        Unit
     }
 
     override fun close() {
+        dropWorkspace()
         layouts.forEach { it.close() }
         queue.close()
         pipelines.forEach { it.close() }
         device.destroy()
         device.close()
-        adapter.close()
+        gpuAdapter.close()
         instance.close()
     }
 }

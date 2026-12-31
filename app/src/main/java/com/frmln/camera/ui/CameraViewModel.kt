@@ -1,6 +1,8 @@
 package com.frmln.camera.ui
 
 import android.app.Application
+import android.content.ComponentCallbacks2
+import android.content.res.Configuration
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraManager
 import androidx.compose.runtime.getValue
@@ -8,6 +10,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import com.frmln.camera.audio.MechanicalAudioEngine
 import com.frmln.camera.audio.MechanicalCue
@@ -15,11 +20,15 @@ import com.frmln.camera.camera.CameraCapabilityProbe
 import com.frmln.camera.camera.CameraProbeResult
 import com.frmln.camera.camera.CameraSessionController
 import com.frmln.camera.camera.CaptureStore
-import com.frmln.camera.gpu.BandedDevelopEngine
-import com.frmln.camera.gpu.GpuSelfTest
+import com.frmln.camera.gpu.AndroidGpuEnvironment
+import com.frmln.camera.gpu.EvictionScheduler
+import com.frmln.camera.gpu.GpuExecutor
+import com.frmln.camera.gpu.GpuResourceManager
 import com.frmln.camera.gpu.GpuState
+import com.frmln.camera.gpu.RendererCompatibilityStore
+import com.frmln.camera.gpu.SharedPreferencesStorage
+import com.frmln.camera.gpu.TRIM_COMPLETE_LEVEL
 import com.frmln.camera.gpu.WebGpuDispatcher
-import com.frmln.camera.gpu.selectRenderer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,11 +47,43 @@ private const val AUTO_METER_UI_INTERVAL_MS = 400L
 class CameraViewModel(application: Application) : AndroidViewModel(application) {
     private val webGpuDispatcher = WebGpuDispatcher()
     private val audioEngine = MechanicalAudioEngine(application)
-    private var engine: BandedDevelopEngine? = null
-    private val gpuSelfTest =
-        GpuSelfTest(webGpuDispatcher.dispatcher) {
-            checkNotNull(engine).verify()
-            GpuSelfTest.BackendProbeOutcome.Passed(if (engine?.portable == true) "Portable RAW" else "Tiled RAW")
+    private val compatibilityStore =
+        RendererCompatibilityStore(
+            SharedPreferencesStorage(application.getSharedPreferences("renderer", 0)),
+        )
+    private val gpuManager =
+        GpuResourceManager(
+            environment = AndroidGpuEnvironment(application),
+            store = compatibilityStore,
+            executor = GpuExecutor { webGpuDispatcher.execute(it) },
+            scheduler =
+                EvictionScheduler { delayMs, block ->
+                    val future = webGpuDispatcher.schedule(delayMs, block)
+                    val cancel: () -> Unit = { future.cancel(false) }
+                    cancel
+                },
+            onState = ::reportGpuState,
+            log = { android.util.Log.i("FRMLN", it) },
+        )
+    private val lifecycleObserver =
+        LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> gpuManager.onForeground()
+                Lifecycle.Event.ON_STOP -> gpuManager.onBackground()
+                else -> Unit
+            }
+        }
+    private val componentCallbacks =
+        object : ComponentCallbacks2 {
+            override fun onTrimMemory(level: Int) {
+                gpuManager.onTrimMemory(level)
+            }
+
+            override fun onLowMemory() {
+                gpuManager.onTrimMemory(TRIM_COMPLETE_LEVEL)
+            }
+
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
         }
 
     var bins by mutableStateOf(IntArray(256))
@@ -361,7 +402,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     init {
         _uiState.update { it.copy(mix = prefs.getInt("mix", it.mix)) }
         changeCube { prefs.getString("cube", "").orEmpty() }
-        runGpuSelfTest()
+        startGpu()
+        ProcessLifecycleOwner.get().lifecycle.addObserver(lifecycleObserver)
+        application.registerComponentCallbacks(componentCallbacks)
     }
 
     fun onPermissionResult(
@@ -416,34 +459,28 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun runGpuSelfTest() {
+    private fun reportGpuState(state: GpuState) {
+        val next =
+            if (state is GpuState.Unavailable) {
+                state.copy(reason = state.reason.take(MAX_GPU_ERROR_LENGTH))
+            } else {
+                state
+            }
+        android.util.Log.i("FRMLN", next.toString())
+        _uiState.update { it.copy(gpuState = next) }
+    }
+
+    private fun startGpu() {
         _uiState.update { it.copy(gpuState = GpuState.Testing) }
         viewModelScope.launch(webGpuDispatcher.dispatcher) {
-            val result =
-                selectRenderer { portable ->
-                    val mode = if (portable) "portable" else "tiled"
-                    val candidate =
-                        runCatching { BandedDevelopEngine(getApplication<Application>(), portable) }
-                            .getOrElse { problem ->
-                                android.util.Log.e("FRMLN", "$mode setup failed", problem)
-                                return@selectRenderer GpuState.Unavailable(
-                                    "$mode setup: " + problem.javaClass.simpleName,
-                                )
-                            }
-                    engine = candidate
-                    val first = gpuSelfTest.run()
-                    val outcome = if (!first.passed && first.detail.contains("budget")) gpuSelfTest.run() else first
-                    android.util.Log.i("FRMLN", "$mode: $outcome")
-                    if (!outcome.passed) {
-                        engine = null
-                        candidate.close()
-                        GpuState.Unavailable("$mode " + outcome.detail.take(MAX_GPU_ERROR_LENGTH))
-                    } else {
-                        outcome.gpuState
-                    }
-                }
-            android.util.Log.i("FRMLN", result.toString())
-            _uiState.update { it.copy(gpuState = result) }
+            gpuManager.start()
+        }
+    }
+
+    fun retestGpu() {
+        _uiState.update { it.copy(gpuState = GpuState.Testing) }
+        viewModelScope.launch(webGpuDispatcher.dispatcher) {
+            gpuManager.retest()
         }
     }
 
@@ -629,7 +666,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     capturePulseId = it.capturePulseId + 1,
                 )
             }
-            camera.shoot(state.copy(gps = location.fresh()), engine, baseTimestamp, aebOffset)
+            camera.shoot(state.copy(gps = location.fresh()), gpuManager, baseTimestamp, aebOffset)
             location.refresh(state.geo)
         }
     }
@@ -637,9 +674,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         detach()
         audioEngine.close()
+        ProcessLifecycleOwner.get().lifecycle.removeObserver(lifecycleObserver)
+        getApplication<Application>().unregisterComponentCallbacks(componentCallbacks)
         super.onCleared()
-        CoroutineScope(webGpuDispatcher.dispatcher).launch {
-            engine?.close()
+        webGpuDispatcher.execute {
+            gpuManager.close()
             webGpuDispatcher.close()
         }
     }
